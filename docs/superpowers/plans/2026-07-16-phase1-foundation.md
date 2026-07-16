@@ -1,405 +1,349 @@
-## Task 8: 底部面板组件
+# Phase 1: 基础框架实现计划
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 搭建应用的基础架构，包括布局系统、状态管理、基础 UI 组件
+
+**Architecture:** 使用 React 19 + TypeScript + Tauri 2 构建桌面应用框架，集成 golden-layout 作为灵活布局引擎，使用 Zustand 管理全局状态
+
+**Tech Stack:** 
+- React 19 + TypeScript
+- Tauri 2
+- golden-layout (布局引擎)
+- Zustand (状态管理)
+- Vite (构建工具)
+
+## Global Constraints
+
+- TypeScript 严格模式启用
+- 所有组件必须有 TypeScript 类型定义
+- 使用函数式组件 + Hooks
+- 遵循项目 CLAUDE.md 中的编码规范
+
+---
+
+## Task 1: 依赖安装和项目配置
 
 **Files:**
-- Create: `cool-desktop-app/src/components/layout/BottomPanel.tsx`
+- Modify: `cool-desktop-app/package.json`
+- Modify: `cool-desktop-app/tsconfig.json`
+- Create: `cool-desktop-app/src/types/index.ts`
 
 **Interfaces:**
-- Consumes:
-  - `Icon` from `../common/Icon`
-  - `useLayoutStore()` from `../../stores/layoutStore`
-- Produces: `<BottomPanel>` 组件，无 props
+- Consumes: 现有 Tauri + React 项目框架
+- Produces: 完整的依赖配置，供后续任务使用
 
-- [ ] **Step 1: 创建 BottomPanel 组件**
-
-创建 `cool-desktop-app/src/components/layout/BottomPanel.tsx`:
-```typescript
-import React, { useState } from 'react';
-import { Icon } from '../common/Icon';
-import { useLayoutStore } from '../../stores/layoutStore';
-
-type BottomPanelTab = 'monitor' | 'history' | 'problems';
-
-export const BottomPanel: React.FC = () => {
-  const { bottomPanelVisible, bottomPanelHeight, toggleBottomPanel } = useLayoutStore();
-  const [activeTab, setActiveTab] = useState<BottomPanelTab>('monitor');
-
-  if (!bottomPanelVisible) {
-    return null;
-  }
-
-  const tabs: { id: BottomPanelTab; icon: string; label: string }[] = [
-    { id: 'monitor', icon: 'VscPulse', label: 'Performance Monitor' },
-    { id: 'history', icon: 'VscHistory', label: 'Command History' },
-    { id: 'problems', icon: 'VscWarning', label: 'Problems' },
-  ];
-
-  const renderTabContent = () => {
-    switch (activeTab) {
-      case 'monitor':
-        return (
-          <div style={{ padding: '16px' }}>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
-              Performance monitoring charts will be implemented in Phase 4.
-            </p>
-          </div>
-        );
-      case 'history':
-        return (
-          <div style={{ padding: '16px' }}>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
-              Command history will be implemented in Phase 4.
-            </p>
-          </div>
-        );
-      case 'problems':
-        return (
-          <div style={{ padding: '16px' }}>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
-              No problems to report.
-            </p>
-          </div>
-        );
-      default:
-        return null;
-    }
-  };
-
-  return (
-    <div
-      style={{
-        height: `${bottomPanelHeight}px`,
-        backgroundColor: 'var(--bg-primary)',
-        borderTop: '1px solid var(--border-color)',
-        display: 'flex',
-        flexDirection: 'column',
-      }}
-    >
-      {/* 标签栏 */}
-      <div
-        style={{
-          height: '36px',
-          borderBottom: '1px solid var(--border-color)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 8px',
-        }}
-      >
-        <div style={{ display: 'flex', gap: '4px' }}>
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              style={{
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                padding: '6px 12px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                color: activeTab === tab.id 
-                  ? 'var(--text-primary)' 
-                  : 'var(--text-secondary)',
-                borderBottom: activeTab === tab.id 
-                  ? '2px solid var(--accent-color)' 
-                  : '2px solid transparent',
-                fontSize: '13px',
-              }}
-            >
-              <Icon name={tab.icon} size={16} />
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </div>
-
-        {/* 关闭按钮 */}
-        <button
-          onClick={toggleBottomPanel}
-          style={{
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            padding: '4px',
-            color: 'var(--text-secondary)',
-          }}
-          title="Close Panel"
-        >
-          <Icon name="VscClose" size={16} />
-        </button>
-      </div>
-
-      {/* 内容区域 */}
-      <div
-        style={{
-          flex: 1,
-          overflowY: 'auto',
-        }}
-      >
-        {renderTabContent()}
-      </div>
-    </div>
-  );
-};
-```
-
-- [ ] **Step 2: 提交 BottomPanel 组件**
+- [ ] **Step 1: 安装前端依赖**
 
 ```bash
-git add cool-desktop-app/src/components/layout/BottomPanel.tsx
-git commit -m "feat: add BottomPanel component with tabs"
+cd cool-desktop-app
+npm install zustand golden-layout react-icons
+npm install -D @types/node
+```
+
+- [ ] **Step 2: 验证依赖安装**
+
+运行: `npm list zustand golden-layout react-icons`
+预期: 显示已安装的版本号
+
+- [ ] **Step 3: 更新 TypeScript 配置启用严格模式**
+
+在 `cool-desktop-app/tsconfig.json` 中确保以下配置:
+```json
+{
+  "compilerOptions": {
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  }
+}
+```
+
+- [ ] **Step 4: 创建全局类型定义文件**
+
+创建 `cool-desktop-app/src/types/index.ts`:
+```typescript
+// 面板类型
+export type PanelType = 
+  | 'terminal'
+  | 'sftp'
+  | 'fileExplorer'
+  | 'sessionManager'
+  | 'performanceMonitor'
+  | 'batchExecution'
+  | 'aiAssistant';
+
+// 侧边栏视图类型
+export type SidebarView = 
+  | 'fileExplorer'
+  | 'sessionManager'
+  | 'search'
+  | 'monitor'
+  | 'extensions';
+
+// 布局配置
+export interface LayoutConfig {
+  leftSidebarVisible: boolean;
+  rightSidebarVisible: boolean;
+  bottomPanelVisible: boolean;
+  leftSidebarWidth: number;
+  rightSidebarWidth: number;
+  bottomPanelHeight: number;
+  activeSidebarView: SidebarView | null;
+}
+```
+
+- [ ] **Step 5: 提交配置更改**
+
+```bash
+git add cool-desktop-app/package.json cool-desktop-app/package-lock.json cool-desktop-app/tsconfig.json cool-desktop-app/src/types/index.ts
+git commit -m "feat: add project dependencies and type definitions"
 ```
 
 ---
 
-## Task 9: 主布局容器组件
+## Task 2: 状态管理搭建（Zustand Stores）
 
 **Files:**
-- Create: `cool-desktop-app/src/components/layout/MainLayout.tsx`
+- Create: `cool-desktop-app/src/stores/layoutStore.ts`
+- Create: `cool-desktop-app/src/stores/settingsStore.ts`
 
 **Interfaces:**
-- Consumes:
-  - `TopBar` from `./TopBar`
-  - `ActivityBar` from `./ActivityBar`
-  - `Sidebar` from `./Sidebar`
-  - `AIAssistant` from `./AIAssistant`
-  - `BottomPanel` from `./BottomPanel`
-  - `useLayoutStore()` from `../../stores/layoutStore`
-- Produces: `<MainLayout>` 组件，props: `{ children: React.ReactNode }`
+- Consumes: `src/types/index.ts` 中的类型定义
+- Produces: 
+  - `useLayoutStore()` hook，提供布局状态和操作方法
+  - `useSettingsStore()` hook，提供设置状态和操作方法
 
-- [ ] **Step 1: 创建 MainLayout 组件**
+- [ ] **Step 1: 创建布局状态管理 store**
 
-创建 `cool-desktop-app/src/components/layout/MainLayout.tsx`:
+创建 `cool-desktop-app/src/stores/layoutStore.ts`:
+```typescript
+import { create } from 'zustand';
+import { LayoutConfig, SidebarView } from '../types';
+
+interface LayoutState extends LayoutConfig {
+  toggleLeftSidebar: () => void;
+  toggleRightSidebar: () => void;
+  toggleBottomPanel: () => void;
+  setLeftSidebarWidth: (width: number) => void;
+  setRightSidebarWidth: (width: number) => void;
+  setBottomPanelHeight: (height: number) => void;
+  setActiveSidebarView: (view: SidebarView | null) => void;
+}
+
+export const useLayoutStore = create<LayoutState>((set) => ({
+  // 初始状态
+  leftSidebarVisible: true,
+  rightSidebarVisible: true,
+  bottomPanelVisible: false,
+  leftSidebarWidth: 250,
+  rightSidebarWidth: 350,
+  bottomPanelHeight: 200,
+  activeSidebarView: 'fileExplorer',
+
+  // 操作方法
+  toggleLeftSidebar: () => 
+    set((state) => ({ leftSidebarVisible: !state.leftSidebarVisible })),
+  
+  toggleRightSidebar: () => 
+    set((state) => ({ rightSidebarVisible: !state.rightSidebarVisible })),
+  
+  toggleBottomPanel: () => 
+    set((state) => ({ bottomPanelVisible: !state.bottomPanelVisible })),
+  
+  setLeftSidebarWidth: (width: number) => 
+    set({ leftSidebarWidth: width }),
+  
+  setRightSidebarWidth: (width: number) => 
+    set({ rightSidebarWidth: width }),
+  
+  setBottomPanelHeight: (height: number) => 
+    set({ bottomPanelHeight: height }),
+  
+  setActiveSidebarView: (view: SidebarView | null) => 
+    set({ activeSidebarView: view }),
+}));
+```
+
+- [ ] **Step 2: 创建设置状态管理 store**
+
+创建 `cool-desktop-app/src/stores/settingsStore.ts`:
+```typescript
+import { create } from 'zustand';
+
+interface Theme {
+  mode: 'light' | 'dark';
+  primaryColor: string;
+}
+
+interface SettingsState {
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
+  toggleThemeMode: () => void;
+}
+
+export const useSettingsStore = create<SettingsState>((set) => ({
+  theme: {
+    mode: 'dark',
+    primaryColor: '#007acc',
+  },
+
+  setTheme: (theme: Theme) => set({ theme }),
+
+  toggleThemeMode: () => 
+    set((state) => ({
+      theme: {
+        ...state.theme,
+        mode: state.theme.mode === 'dark' ? 'light' : 'dark',
+      },
+    })),
+}));
+```
+
+- [ ] **Step 3: 提交状态管理代码**
+
+```bash
+git add cool-desktop-app/src/stores/
+git commit -m "feat: add Zustand stores for layout and settings"
+```
+
+---
+
+## Task 3: 通用组件开发
+
+**Files:**
+- Create: `cool-desktop-app/src/components/common/Button.tsx`
+- Create: `cool-desktop-app/src/components/common/Icon.tsx`
+
+**Interfaces:**
+- Consumes: React 19, TypeScript
+- Produces:
+  - `<Button>` 组件，props: `{ onClick?: () => void; children: React.ReactNode; variant?: 'primary' | 'secondary'; className?: string }`
+  - `<Icon>` 组件，props: `{ name: string; size?: number; className?: string }`
+
+- [ ] **Step 1: 创建 Button 组件**
+
+创建 `cool-desktop-app/src/components/common/Button.tsx`:
 ```typescript
 import React from 'react';
-import { TopBar } from './TopBar';
-import { ActivityBar } from './ActivityBar';
-import { Sidebar } from './Sidebar';
-import { AIAssistant } from './AIAssistant';
-import { BottomPanel } from './BottomPanel';
-import { useLayoutStore } from '../../stores/layoutStore';
 
-interface MainLayoutProps {
+interface ButtonProps {
+  onClick?: () => void;
   children: React.ReactNode;
+  variant?: 'primary' | 'secondary';
+  className?: string;
+  disabled?: boolean;
 }
 
-export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
-  const { bottomPanelVisible, bottomPanelHeight } = useLayoutStore();
+export const Button: React.FC<ButtonProps> = ({
+  onClick,
+  children,
+  variant = 'primary',
+  className = '',
+  disabled = false,
+}) => {
+  const baseStyles = 'px-4 py-2 rounded font-medium transition-colors';
+  const variantStyles = variant === 'primary'
+    ? 'bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-400'
+    : 'bg-gray-200 text-gray-800 hover:bg-gray-300 disabled:bg-gray-100';
 
   return (
-    <div
-      style={{
-        width: '100vw',
-        height: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-        backgroundColor: 'var(--bg-primary)',
-        color: 'var(--text-primary)',
-      }}
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`${baseStyles} ${variantStyles} ${className}`}
     >
-      {/* 顶部导航栏 */}
-      <TopBar />
-
-      {/* 主内容区域 */}
-      <div
-        style={{
-          flex: 1,
-          display: 'flex',
-          overflow: 'hidden',
-        }}
-      >
-        {/* Activity Bar */}
-        <ActivityBar />
-
-        {/* 左侧边栏 */}
-        <Sidebar />
-
-        {/* 中间主工作区 */}
-        <div
-          style={{
-            flex: 1,
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-          }}
-        >
-          {/* 主内容 */}
-          <div
-            style={{
-              flex: 1,
-              overflow: 'auto',
-              backgroundColor: 'var(--bg-secondary)',
-            }}
-          >
-            {children}
-          </div>
-
-          {/* 底部面板 */}
-          {bottomPanelVisible && <BottomPanel />}
-        </div>
-
-        {/* 右侧 AI 助手 */}
-        <AIAssistant />
-      </div>
-    </div>
+      {children}
+    </button>
   );
 };
 ```
 
-- [ ] **Step 2: 提交 MainLayout 组件**
+- [ ] **Step 2: 创建 Icon 组件**
+
+创建 `cool-desktop-app/src/components/common/Icon.tsx`:
+```typescript
+import React from 'react';
+import * as Icons from 'react-icons/vsc';
+
+interface IconProps {
+  name: string;
+  size?: number;
+  className?: string;
+}
+
+export const Icon: React.FC<IconProps> = ({
+  name,
+  size = 20,
+  className = '',
+}) => {
+  const IconComponent = (Icons as any)[name] || Icons.VscQuestion;
+  
+  return <IconComponent size={size} className={className} />;
+};
+```
+
+- [ ] **Step 3: 提交通用组件**
 
 ```bash
-git add cool-desktop-app/src/components/layout/MainLayout.tsx
-git commit -m "feat: add MainLayout component integrating all layout parts"
+git add cool-desktop-app/src/components/common/
+git commit -m "feat: add Button and Icon common components"
 ```
 
 ---
 
-## Task 10: 更新 App 入口集成布局
+## Task 4: 顶部导航栏和全局样式
 
 **Files:**
-- Modify: `cool-desktop-app/src/App.tsx`
-- Modify: `cool-desktop-app/src/main.tsx`
-- Modify: `cool-desktop-app/src/App.css`
+- Create: `cool-desktop-app/src/components/layout/TopBar.tsx`
+- Create: `cool-desktop-app/src/styles/globals.css`
 
 **Interfaces:**
 - Consumes:
-  - `MainLayout` from `./components/layout/MainLayout`
-  - `useSettingsStore()` from `./stores/settingsStore`
-- Produces: 完整的应用入口，集成主布局
+  - `Button` from `../common/Button`
+  - `Icon` from `../common/Icon`
+  - `useLayoutStore()` from `../../stores/layoutStore`
+- Produces: `<TopBar>` 组件，无 props
 
-- [ ] **Step 1: 更新 App.tsx**
+- [ ] **Step 1: 创建全局样式文件**
 
-修改 `cool-desktop-app/src/App.tsx`:
-```typescript
-import React, { useEffect } from 'react';
-import { MainLayout } from './components/layout/MainLayout';
-import { useSettingsStore } from './stores/settingsStore';
-import './App.css';
-
-function App() {
-  const { theme } = useSettingsStore();
-
-  useEffect(() => {
-    // 应用主题到 body
-    document.body.className = theme.mode;
-  }, [theme.mode]);
-
-  return (
-    <MainLayout>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          height: '100%',
-          flexDirection: 'column',
-          gap: '16px',
-        }}
-      >
-        <h1 style={{ fontSize: '24px', fontWeight: 600 }}>
-          Welcome to Terminal Tool
-        </h1>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '14px' }}>
-          Phase 1: Basic layout framework is ready.
-        </p>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '14px' }}>
-          Terminal and SSH functionality will be implemented in Phase 2.
-        </p>
-      </div>
-    </MainLayout>
-  );
+创建 `cool-desktop-app/src/styles/globals.css`:
+```css
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
 }
 
-export default App;
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 
+    'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 
+    'Helvetica Neue', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:root {
+  --bg-primary: #1e1e1e;
+  --bg-secondary: #252526;
+  --bg-tertiary: #2d2d30;
+  --border-color: #3e3e42;
+  --text-primary: #cccccc;
+  --text-secondary: #858585;
+  --accent-color: #007acc;
+}
+
+body.light {
+  --bg-primary: #ffffff;
+  --bg-secondary: #f3f3f3;
+  --bg-tertiary: #e8e8e8;
+  --border-color: #d4d4d4;
+  --text-primary: #333333;
+  --text-secondary: #666666;
+}
 ```
 
-- [ ] **Step 2: 更新 main.tsx 导入全局样式**
-
-修改 `cool-desktop-app/src/main.tsx`:
-```typescript
-import React from "react";
-import ReactDOM from "react-dom/client";
-import App from "./App";
-import "./styles/globals.css";
-
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
-```
-
-- [ ] **Step 3: 清理 App.css（移除旧样式）**
-
-修改 `cool-desktop-app/src/App.css`:
-```css
-/* App-specific styles (if needed) */
-/* Most styles are now in globals.css and inline styles */
-```
-
-- [ ] **Step 4: 运行开发服务器测试**
-
-运行: `npm run dev`
-预期: 应用启动，显示新的布局界面
-
-- [ ] **Step 5: 测试布局功能**
-
-手动测试:
-1. 点击顶部左侧菜单按钮，切换左侧边栏显示/隐藏
-2. 点击 Activity Bar 不同图标，切换侧边栏内容
-3. 点击顶部右侧 AI 图标，切换 AI 助手显示/隐藏
-4. 点击底部面板图标，切换底部面板显示/隐藏
-5. 点击主题切换按钮，切换明暗主题
-
-预期: 所有布局切换功能正常工作
-
-- [ ] **Step 6: 提交 App 集成更改**
-
-```bash
-git add cool-desktop-app/src/App.tsx cool-desktop-app/src/main.tsx cool-desktop-app/src/App.css
-git commit -m "feat: integrate MainLayout into App entry point"
-```
+- [ ] **Step 2: 创建顶部导航栏组件（代码见下页）**
 
 ---
-
-## 验证检查清单
-
-完成所有任务后，执行以下验证：
-
-- [ ] **依赖安装验证**
-  - 运行 `npm list zustand golden-layout react-icons`
-  - 预期: 所有依赖正确安装
-
-- [ ] **TypeScript 编译验证**
-  - 运行 `npm run build`
-  - 预期: 无 TypeScript 错误
-
-- [ ] **布局功能验证**
-  - 启动开发服务器 `npm run dev`
-  - 测试所有侧边栏、面板的显示/隐藏功能
-  - 测试主题切换功能
-  - 预期: 所有功能正常
-
-- [ ] **代码规范验证**
-  - 所有组件都有正确的 TypeScript 类型
-  - 使用函数式组件 + Hooks
-  - 遵循项目编码规范
-
----
-
-## Phase 1 完成标志
-
-当所有任务完成且验证通过后，Phase 1 基础框架实现完毕。此时应具备：
-
-✅ 完整的 VSCode 式布局系统
-✅ 顶部导航栏
-✅ 左侧 Activity Bar 和侧边栏（占位内容）
-✅ 右侧 AI 助手面板（占位内容）
-✅ 底部面板（占位内容）
-✅ 主题切换功能
-✅ 布局状态管理（Zustand）
-✅ 所有区域可折叠/展开
-
-**下一步:** Phase 2 - 终端核心功能实现（SSH 连接、xterm.js 集成、会话管理）
