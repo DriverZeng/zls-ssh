@@ -1,6 +1,7 @@
 mod commands;
 mod ssh;
 mod sftp;
+mod system;
 
 use commands::*;
 use tokio::sync::Mutex;
@@ -22,6 +23,8 @@ pub fn run() {
             terminal_resize,
             list_sessions,
             get_session_info,
+            get_system_metrics_cmd,
+            get_top_processes_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

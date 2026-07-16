@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use crate::ssh::{SshManager, SshConfig, TerminalSize, SessionInfo};
+use crate::system::{SystemMetrics, ProcessInfo, get_system_metrics, get_top_processes};
 
 pub struct AppState {
     pub ssh_manager: Arc<SshManager>,
@@ -87,4 +88,14 @@ pub async fn get_session_info(
 ) -> Result<Option<SessionInfo>, String> {
     let app_state = state.lock().await;
     Ok(app_state.ssh_manager.get_session_info(&session_id).await)
+}
+
+#[tauri::command]
+pub fn get_system_metrics_cmd() -> Result<SystemMetrics, String> {
+    Ok(get_system_metrics())
+}
+
+#[tauri::command]
+pub fn get_top_processes_cmd(limit: usize) -> Result<Vec<ProcessInfo>, String> {
+    Ok(get_top_processes(limit))
 }

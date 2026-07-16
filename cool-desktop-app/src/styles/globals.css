@@ -1,3 +1,38 @@
+:root {
+  /* Tech-inspired color palette */
+  --primary-blue: #58a6ff;
+  --primary-purple: #a855f7;
+  --accent-cyan: #00d9ff;
+  --accent-pink: #ff006e;
+  --success-green: #00ff9f;
+  --warning-orange: #ff8c00;
+
+  /* Glassmorphism effects */
+  --glass-bg: rgba(255, 255, 255, 0.05);
+  --glass-border: rgba(88, 166, 255, 0.2);
+  --glass-shadow: 0 8px 32px rgba(88, 166, 255, 0.1);
+}
+
+.dark {
+  --bg-primary: #0d1117;
+  --bg-secondary: #161b22;
+  --bg-tertiary: #1c2128;
+  --text-primary: #e6edf3;
+  --text-secondary: #8b949e;
+  --border-color: rgba(88, 166, 255, 0.15);
+  --accent-color: var(--primary-blue);
+}
+
+.light {
+  --bg-primary: #ffffff;
+  --bg-secondary: #f6f8fa;
+  --bg-tertiary: #eaeef2;
+  --text-primary: #1f2328;
+  --text-secondary: #656d76;
+  --border-color: rgba(88, 166, 255, 0.25);
+  --accent-color: var(--primary-purple);
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -5,28 +40,122 @@
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto',
-    'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans',
-    'Helvetica Neue', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
 }
 
-:root {
-  --bg-primary: #1e1e1e;
-  --bg-secondary: #252526;
-  --bg-tertiary: #2d2d30;
-  --border-color: #3e3e42;
-  --text-primary: #cccccc;
-  --text-secondary: #858585;
-  --accent-color: #007acc;
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
 }
 
-body.light {
-  --bg-primary: #ffffff;
-  --bg-secondary: #f3f3f3;
-  --bg-tertiary: #e8e8e8;
-  --border-color: #d4d4d4;
-  --text-primary: #333333;
-  --text-secondary: #666666;
+::-webkit-scrollbar-track {
+  background: var(--bg-tertiary);
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(135deg, var(--primary-blue), var(--primary-purple));
+  border-radius: 5px;
+  border: 2px solid var(--bg-tertiary);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(135deg, #6bb6ff, #b87fff);
+}
+
+/* Glassmorphism card effect */
+.glass-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  box-shadow: var(--glass-shadow);
+}
+
+/* Glowing effect for interactive elements */
+.glow-effect {
+  position: relative;
+  transition: all 0.3s ease;
+}
+
+.glow-effect:hover {
+  box-shadow: 0 0 20px rgba(88, 166, 255, 0.4);
+  transform: translateY(-1px);
+}
+
+/* Animated gradient background */
+@keyframes gradientShift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.animated-gradient {
+  background: linear-gradient(
+    135deg,
+    rgba(88, 166, 255, 0.1),
+    rgba(168, 85, 247, 0.1),
+    rgba(0, 217, 255, 0.1)
+  );
+  background-size: 200% 200%;
+  animation: gradientShift 10s ease infinite;
+}
+
+/* Neon text effect */
+.neon-text {
+  text-shadow:
+    0 0 10px rgba(88, 166, 255, 0.8),
+    0 0 20px rgba(88, 166, 255, 0.6),
+    0 0 30px rgba(88, 166, 255, 0.4);
+}
+
+/* Button enhancements */
+button {
+  transition: all 0.2s ease;
+  cursor: pointer;
+}
+
+button:active {
+  transform: scale(0.95);
+}
+
+/* Custom background support */
+.custom-background {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  opacity: 0.15;
+  filter: blur(2px);
+  background-size: cover;
+  background-position: center;
+  pointer-events: none;
+}
+
+/* Live2D container */
+.live2d-container {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  width: 280px;
+  height: 320px;
+  z-index: 9999;
+  pointer-events: none;
+}
+
+.live2d-container canvas {
+  width: 100% !important;
+  height: 100% !important;
 }

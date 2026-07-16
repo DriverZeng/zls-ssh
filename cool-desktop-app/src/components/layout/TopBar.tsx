@@ -12,15 +12,41 @@ export const TopBar: React.FC = () => {
     <div
       style={{
         height: '48px',
-        backgroundColor: 'var(--bg-secondary)',
-        borderBottom: '1px solid var(--border-color)',
+        background: 'linear-gradient(135deg, rgba(88, 166, 255, 0.1) 0%, rgba(168, 85, 247, 0.1) 100%)',
+        backdropFilter: 'blur(10px)',
+        borderBottom: '1px solid rgba(88, 166, 255, 0.2)',
         display: 'flex',
         alignItems: 'center',
-        padding: '0 12px',
-        gap: '8px',
+        padding: '0 16px',
+        gap: '12px',
+        boxShadow: '0 2px 8px rgba(88, 166, 255, 0.1)',
       }}
     >
-      <div style={{ display: 'flex', gap: '4px' }}>
+      {/* Logo and Title */}
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        marginRight: '16px'
+      }}>
+        <div style={{ color: '#58a6ff' }}>
+          <Icon name="VscTerminal" size={20} />
+        </div>
+        <span style={{
+          fontWeight: 700,
+          fontSize: '15px',
+          background: 'linear-gradient(135deg, #58a6ff 0%, #a855f7 100%)',
+          WebkitBackgroundClip: 'text',
+          WebkitTextFillColor: 'transparent',
+          letterSpacing: '0.5px'
+        }}>
+          DriverZeng-Tmux
+        </span>
+      </div>
+
+      <div style={{ flex: 1 }} />
+
+      <div style={{ display: 'flex', gap: '6px' }}>
         <Button variant="secondary" onClick={toggleLeftSidebar}>
           <Icon name="VscMenu" size={16} />
         </Button>
@@ -32,9 +58,9 @@ export const TopBar: React.FC = () => {
         </Button>
       </div>
 
-      <div style={{ flex: 1 }} />
+      <div style={{ width: '1px', height: '24px', background: 'rgba(88, 166, 255, 0.2)' }} />
 
-      <div style={{ display: 'flex', gap: '4px' }}>
+      <div style={{ display: 'flex', gap: '6px' }}>
         <Button variant="secondary" onClick={toggleThemeMode}>
           <Icon name={theme.mode === 'dark' ? 'VscColorMode' : 'VscColorMode'} size={16} />
         </Button>

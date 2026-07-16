@@ -3,9 +3,10 @@ import { TopBar } from './components/layout/TopBar';
 import { SessionManager } from './components/session/SessionManager';
 import { TerminalPanel } from './components/terminal/TerminalPanel';
 import { FileExplorer } from './components/file/FileExplorer';
-import { PerformanceMonitor } from './components/monitor/PerformanceMonitor';
+import { PerformanceMonitor } from './components/performance/PerformanceMonitor';
 import { BatchExecution } from './components/batch/BatchExecution';
 import { AIAssistant } from './components/ai/AIAssistant';
+import { Live2DWidget } from './components/widgets/Live2DWidget';
 import { useSettingsStore } from './stores/settingsStore';
 import { useSessionStore } from './stores/sessionStore';
 import { useLayoutStore } from './stores/layoutStore';
@@ -91,12 +92,14 @@ function App() {
       }}>
         {/* Left Activity Bar */}
         <div style={{
-          width: '48px',
-          backgroundColor: 'var(--bg-tertiary)',
-          borderRight: '1px solid var(--border-color)',
+          width: '56px',
+          background: 'linear-gradient(180deg, rgba(88, 166, 255, 0.05) 0%, rgba(168, 85, 247, 0.05) 100%)',
+          backdropFilter: 'blur(10px)',
+          borderRight: '1px solid rgba(88, 166, 255, 0.15)',
           display: 'flex',
           flexDirection: 'column',
-          padding: '8px 0',
+          padding: '12px 0',
+          gap: '8px',
         }}>
           <ActivityButton
             icon="VscFiles"
@@ -261,6 +264,9 @@ function App() {
           </div>
         </div>
       )}
+
+      {/* Live2D Widget */}
+      <Live2DWidget />
     </div>
   );
 }
@@ -278,31 +284,51 @@ const ActivityButton: React.FC<ActivityButtonProps> = ({ icon, active, onClick, 
       onClick={onClick}
       title={tooltip}
       style={{
-        width: '36px',
-        height: '36px',
-        margin: '4px auto',
-        backgroundColor: active ? 'var(--accent-color)' : 'transparent',
-        border: 'none',
-        borderRadius: '4px',
+        width: '40px',
+        height: '40px',
+        margin: '0 auto',
+        background: active
+          ? 'linear-gradient(135deg, rgba(88, 166, 255, 0.3), rgba(168, 85, 247, 0.3))'
+          : 'transparent',
+        border: active ? '1px solid rgba(88, 166, 255, 0.4)' : '1px solid transparent',
+        borderRadius: '8px',
         cursor: 'pointer',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        color: 'var(--text-primary)',
-        transition: 'all 0.2s',
+        color: active ? '#58a6ff' : 'var(--text-secondary)',
+        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+        position: 'relative',
+        boxShadow: active ? '0 0 15px rgba(88, 166, 255, 0.3)' : 'none',
       }}
       onMouseEnter={(e) => {
         if (!active) {
-          e.currentTarget.style.backgroundColor = 'var(--bg-secondary)';
+          e.currentTarget.style.background = 'rgba(88, 166, 255, 0.1)';
+          e.currentTarget.style.borderColor = 'rgba(88, 166, 255, 0.2)';
+          e.currentTarget.style.transform = 'translateX(4px)';
         }
       }}
       onMouseLeave={(e) => {
         if (!active) {
-          e.currentTarget.style.backgroundColor = 'transparent';
+          e.currentTarget.style.background = 'transparent';
+          e.currentTarget.style.borderColor = 'transparent';
+          e.currentTarget.style.transform = 'translateX(0)';
         }
       }}
     >
       <Icon name={icon} size={20} />
+      {active && (
+        <div style={{
+          position: 'absolute',
+          left: '-2px',
+          top: '50%',
+          transform: 'translateY(-50%)',
+          width: '3px',
+          height: '60%',
+          background: 'linear-gradient(180deg, #58a6ff, #a855f7)',
+          borderRadius: '0 2px 2px 0',
+        }} />
+      )}
     </button>
   );
 };
