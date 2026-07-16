@@ -1,5 +1,5 @@
 use serde::Serialize;
-use sysinfo::{System, SystemExt, CpuExt, ProcessExt, DiskExt, NetworkExt, NetworksExt};
+use sysinfo::{System, Networks, Disks};
 
 #[derive(Debug, Serialize, Clone)]
 pub struct SystemMetrics {
@@ -28,14 +28,15 @@ pub fn get_system_metrics() -> SystemMetrics {
     let mut sys = System::new_all();
     sys.refresh_all();
 
-    let cpu_usage = sys.global_cpu_info().cpu_usage();
+    let cpu_usage = sys.global_cpu_usage();
     let memory_total = sys.total_memory();
     let memory_used = sys.used_memory();
     let memory_percent = (memory_used as f32 / memory_total as f32) * 100.0;
 
+    let disks = Disks::new_with_refreshed_list();
     let mut disk_total = 0;
     let mut disk_used = 0;
-    for disk in sys.disks() {
+    for disk in &disks {
         disk_total += disk.total_space();
         disk_used += disk.total_space() - disk.available_space();
     }
@@ -45,10 +46,10 @@ pub fn get_system_metrics() -> SystemMetrics {
         0.0
     };
 
-    let networks = sys.networks();
+    let networks = Networks::new_with_refreshed_list();
     let mut network_rx = 0;
     let mut network_tx = 0;
-    for (_interface_name, network) in networks {
+    for (_interface_name, network) in &networks {
         network_rx += network.received();
         network_tx += network.transmitted();
     }
@@ -63,7 +64,7 @@ pub fn get_system_metrics() -> SystemMetrics {
         disk_percent,
         network_rx,
         network_tx,
-        uptime: System::uptime(),
+        uptime: System::uptime().unwrap_or(0),
         process_count: sys.processes().len(),
     }
 }
@@ -77,7 +78,7 @@ pub fn get_top_processes(limit: usize) -> Vec<ProcessInfo> {
         .iter()
         .map(|(pid, process)| ProcessInfo {
             pid: pid.as_u32(),
-            name: process.name().to_string(),
+            name: process.name().to_string_lossy().to_string(),
             cpu_usage: process.cpu_usage(),
             memory: process.memory(),
         })
