@@ -2,7 +2,6 @@ use russh::client::{self, Handle, Handler};
 use russh::*;
 use russh_keys::key;
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
 use super::types::{AuthMethod, SshConfig, TerminalSize};
@@ -11,11 +10,12 @@ pub struct SshSession {
     pub session_id: String,
     pub config: SshConfig,
     handle: Option<Handle<ClientHandler>>,
-    channel: Arc<Mutex<Option<Channel<Msg>>>>,
+    channel: Arc<Mutex<Option<Channel<client::Msg>>>>,
 }
 
 struct ClientHandler;
 
+#[async_trait::async_trait]
 impl Handler for ClientHandler {
     type Error = russh::Error;
 

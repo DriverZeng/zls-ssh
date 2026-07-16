@@ -1,6 +1,6 @@
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::State;
 use std::sync::Arc;
-use parking_lot::Mutex;
+use tokio::sync::Mutex;
 
 use crate::ssh::{SshManager, SshConfig, TerminalSize, SessionInfo};
 
@@ -13,9 +13,11 @@ pub async fn ssh_connect(
     config: SshConfig,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<String, String> {
-    let app_state = state.lock();
-    app_state
-        .ssh_manager
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
         .create_session(config)
         .await
         .map_err(|e| e.to_string())
@@ -26,9 +28,11 @@ pub async fn ssh_disconnect(
     session_id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<(), String> {
-    let app_state = state.lock();
-    app_state
-        .ssh_manager
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
         .disconnect_session(&session_id)
         .await
         .map_err(|e| e.to_string())
@@ -40,9 +44,11 @@ pub async fn terminal_write(
     data: Vec<u8>,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<(), String> {
-    let app_state = state.lock();
-    app_state
-        .ssh_manager
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
         .write_to_session(&session_id, &data)
         .await
         .map_err(|e| e.to_string())
@@ -55,28 +61,30 @@ pub async fn terminal_resize(
     rows: u32,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<(), String> {
-    let app_state = state.lock();
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
     let size = TerminalSize { cols, rows };
-    app_state
-        .ssh_manager
+    ssh_manager
         .resize_terminal(&session_id, size)
         .await
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn list_sessions(
+pub async fn list_sessions(
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<Vec<SessionInfo>, String> {
-    let app_state = state.lock();
-    Ok(app_state.ssh_manager.list_sessions())
+    let app_state = state.lock().await;
+    Ok(app_state.ssh_manager.list_sessions().await)
 }
 
 #[tauri::command]
-pub fn get_session_info(
+pub async fn get_session_info(
     session_id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<Option<SessionInfo>, String> {
-    let app_state = state.lock();
-    Ok(app_state.ssh_manager.get_session_info(&session_id))
+    let app_state = state.lock().await;
+    Ok(app_state.ssh_manager.get_session_info(&session_id).await)
 }

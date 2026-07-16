@@ -1,4 +1,4 @@
-use parking_lot::RwLock;
+use tokio::sync::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -27,7 +27,7 @@ impl SshManager {
         session.connect().await?;
 
         self.sessions
-            .write()
+            .write().await
             .insert(session_id.clone(), Arc::new(RwLock::new(session)));
 
         Ok(session_id)
@@ -38,14 +38,15 @@ impl SshManager {
         session_id: &str,
         data: &[u8],
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let sessions = self.sessions.read();
-        if let Some(session) = sessions.get(session_id) {
-            let session = session.read();
-            session.write_data(data).await?;
-            Ok(())
-        } else {
-            Err(format!("Session {} not found", session_id).into())
-        }
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.write_data(data).await?;
+        Ok(())
     }
 
     pub async fn resize_terminal(
@@ -53,59 +54,62 @@ impl SshManager {
         session_id: &str,
         size: TerminalSize,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let sessions = self.sessions.read();
-        if let Some(session) = sessions.get(session_id) {
-            let session = session.read();
-            session.resize(size).await?;
-            Ok(())
-        } else {
-            Err(format!("Session {} not found", session_id).into())
-        }
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.resize(size).await?;
+        Ok(())
     }
 
     pub async fn disconnect_session(
         &self,
         session_id: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut sessions = self.sessions.write();
-        if let Some(session_arc) = sessions.remove(session_id) {
-            let mut session = session_arc.write();
-            session.disconnect().await?;
-            Ok(())
-        } else {
-            Err(format!("Session {} not found", session_id).into())
+        let session_arc = {
+            let mut sessions = self.sessions.write().await;
+            sessions.remove(session_id)
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let mut session = session_arc.write().await;
+        session.disconnect().await?;
+        Ok(())
+    }
+
+    pub async fn list_sessions(&self) -> Vec<SessionInfo> {
+        let sessions = self.sessions.read().await;
+        let mut result = Vec::new();
+        for (id, session_arc) in sessions.iter() {
+            let session = session_arc.read().await;
+            result.push(SessionInfo {
+                session_id: id.clone(),
+                host: session.config.host.clone(),
+                port: session.config.port,
+                username: session.config.username.clone(),
+                connected: session.is_connected(),
+            });
         }
+        result
     }
 
-    pub fn list_sessions(&self) -> Vec<SessionInfo> {
-        let sessions = self.sessions.read();
-        sessions
-            .iter()
-            .map(|(id, session_arc)| {
-                let session = session_arc.read();
-                SessionInfo {
-                    session_id: id.clone(),
-                    host: session.config.host.clone(),
-                    port: session.config.port,
-                    username: session.config.username.clone(),
-                    connected: session.is_connected(),
-                }
-            })
-            .collect()
-    }
-
-    pub fn get_session_info(&self, session_id: &str) -> Option<SessionInfo> {
-        let sessions = self.sessions.read();
-        sessions.get(session_id).map(|session_arc| {
-            let session = session_arc.read();
-            SessionInfo {
+    pub async fn get_session_info(&self, session_id: &str) -> Option<SessionInfo> {
+        let sessions = self.sessions.read().await;
+        if let Some(session_arc) = sessions.get(session_id) {
+            let session = session_arc.read().await;
+            Some(SessionInfo {
                 session_id: session_id.to_string(),
                 host: session.config.host.clone(),
                 port: session.config.port,
                 username: session.config.username.clone(),
                 connected: session.is_connected(),
-            }
-        })
+            })
+        } else {
+            None
+        }
     }
 }
 

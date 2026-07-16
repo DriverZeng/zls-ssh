@@ -3,7 +3,7 @@ mod ssh;
 mod sftp;
 
 use commands::*;
-use parking_lot::Mutex;
+use tokio::sync::Mutex;
 use std::sync::Arc;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
