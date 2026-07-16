@@ -1,5 +1,4 @@
 use serde::Serialize;
-use std::process::Command;
 use sysinfo::{System, SystemExt, CpuExt, ProcessExt, DiskExt, NetworkExt, NetworksExt};
 
 #[derive(Debug, Serialize, Clone)]
