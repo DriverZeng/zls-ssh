@@ -1,5 +1,6 @@
 mod commands;
 mod ssh;
+mod sftp;
 
 use commands::*;
 use parking_lot::Mutex;
