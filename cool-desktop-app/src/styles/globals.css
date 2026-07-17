@@ -1,36 +1,134 @@
-:root {
-  /* Tech-inspired color palette */
-  --primary-blue: #58a6ff;
-  --primary-purple: #a855f7;
-  --accent-cyan: #00d9ff;
-  --accent-pink: #ff006e;
-  --success-green: #00ff9f;
-  --warning-orange: #ff8c00;
+@import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400;500;600;700&family=Share+Tech+Mono&family=Orbitron:wght@500;700;900&display=swap');
 
-  /* Glassmorphism effects */
-  --glass-bg: rgba(255, 255, 255, 0.05);
-  --glass-border: rgba(88, 166, 255, 0.2);
-  --glass-shadow: 0 8px 32px rgba(88, 166, 255, 0.1);
+:root {
+  /* === Sci-Fi HUD core palette === */
+  --neon-cyan: #00f0ff;
+  --neon-green: #22ffa7;
+  --neon-blue: #3b82f6;
+  --neon-purple: #a855f7;
+  --neon-pink: #ff2d78;
+  --neon-amber: #ffb347;
+
+  --primary-blue: #3b82f6;
+  --primary-purple: #a855f7;
+  --accent-cyan: #00f0ff;
+  --accent-pink: #ff2d78;
+  --success-green: #22ffa7;
+  --warning-orange: #ffb347;
+
+  /* Glass / HUD surfaces */
+  --glass-bg: rgba(12, 22, 42, 0.55);
+  --glass-border: rgba(0, 240, 255, 0.22);
+  --glass-shadow: 0 8px 32px rgba(0, 240, 255, 0.08);
+
+  /* Fonts */
+  --font-display: 'Orbitron', 'Share Tech Mono', monospace;
+  --font-mono: 'Fira Code', 'Share Tech Mono', monospace;
+  --font-hud: 'Share Tech Mono', monospace;
+
+  /* Motion */
+  --ease-hud: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-snap: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
+/* ============================================================
+   THEME PRESETS
+   ============================================================ */
 .dark {
-  --bg-primary: #0d1117;
-  --bg-secondary: #161b22;
-  --bg-tertiary: #1c2128;
-  --text-primary: #e6edf3;
-  --text-secondary: #8b949e;
-  --border-color: rgba(88, 166, 255, 0.15);
-  --accent-color: var(--primary-blue);
+  --bg-primary: #030916;
+  --bg-secondary: #060f22;
+  --bg-tertiary: #0b1730;
+  --text-primary: #e6f7ff;
+  --text-secondary: #6b8bb5;
+  --border-color: rgba(0, 240, 255, 0.16);
+  --accent-color: var(--neon-cyan);
+  --accent-hover: #5cf6ff;
+  --hover-bg: rgba(0, 240, 255, 0.08);
+  --grid-color: rgba(0, 240, 255, 0.05);
+  --glow-accent: rgba(0, 240, 255, 0.55);
 }
 
 .light {
-  --bg-primary: #ffffff;
-  --bg-secondary: #f6f8fa;
-  --bg-tertiary: #eaeef2;
-  --text-primary: #1f2328;
-  --text-secondary: #656d76;
-  --border-color: rgba(88, 166, 255, 0.25);
-  --accent-color: var(--primary-purple);
+  --bg-primary: #eef4fb;
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #dce6f4;
+  --text-primary: #0a1220;
+  --text-secondary: #4a5c78;
+  --border-color: rgba(59, 130, 246, 0.3);
+  --accent-color: #0077b6;
+  --accent-hover: #0096c7;
+  --hover-bg: rgba(0, 119, 182, 0.08);
+  --grid-color: rgba(59, 130, 246, 0.07);
+  --glow-accent: rgba(0, 119, 182, 0.35);
+}
+
+/* Harry Potter House Themes */
+.gryffindor {
+  --bg-primary: #1a0a0a;
+  --bg-secondary: #2d1414;
+  --bg-tertiary: #3d1a1a;
+  --text-primary: #ffd700;
+  --text-secondary: #cc9933;
+  --border-color: rgba(212, 26, 44, 0.3);
+  --accent-color: #d41a2c;
+  --accent-hover: #ff3049;
+  --hover-bg: rgba(212, 26, 44, 0.12);
+  --grid-color: rgba(212, 26, 44, 0.06);
+  --glow-accent: rgba(212, 26, 44, 0.5);
+  --house-primary: #d41a2c;
+  --house-secondary: #ffd700;
+  --house-gradient: linear-gradient(135deg, #d41a2c, #ffd700);
+}
+
+.ravenclaw {
+  --bg-primary: #0a0f1a;
+  --bg-secondary: #0d1526;
+  --bg-tertiary: #131d33;
+  --text-primary: #c0c0c0;
+  --text-secondary: #8899bb;
+  --border-color: rgba(13, 42, 92, 0.3);
+  --accent-color: #4b7bec;
+  --accent-hover: #6a97ff;
+  --hover-bg: rgba(75, 123, 236, 0.12);
+  --grid-color: rgba(75, 123, 236, 0.06);
+  --glow-accent: rgba(75, 123, 236, 0.5);
+  --house-primary: #0d2a5c;
+  --house-secondary: #946b2d;
+  --house-gradient: linear-gradient(135deg, #0d2a5c, #946b2d);
+}
+
+.hufflepuff {
+  --bg-primary: #1a1410;
+  --bg-secondary: #2d2418;
+  --bg-tertiary: #3d3020;
+  --text-primary: #ffd700;
+  --text-secondary: #d4af37;
+  --border-color: rgba(255, 199, 6, 0.3);
+  --accent-color: #ffc706;
+  --accent-hover: #ffd84a;
+  --hover-bg: rgba(255, 199, 6, 0.12);
+  --grid-color: rgba(255, 199, 6, 0.06);
+  --glow-accent: rgba(255, 199, 6, 0.5);
+  --house-primary: #ffc706;
+  --house-secondary: #3d3020;
+  --house-gradient: linear-gradient(135deg, #ffc706, #3d3020);
+}
+
+.slytherin {
+  --bg-primary: #0a140a;
+  --bg-secondary: #0f1f0f;
+  --bg-tertiary: #152915;
+  --text-primary: #c0c0c0;
+  --text-secondary: #88aa88;
+  --border-color: rgba(26, 89, 44, 0.3);
+  --accent-color: #2ecc71;
+  --accent-hover: #4ee891;
+  --hover-bg: rgba(46, 204, 113, 0.12);
+  --grid-color: rgba(46, 204, 113, 0.06);
+  --glow-accent: rgba(46, 204, 113, 0.5);
+  --house-primary: #1a592c;
+  --house-secondary: #aaaaaa;
+  --house-gradient: linear-gradient(135deg, #1a592c, #5d5d5d);
 }
 
 * {
@@ -40,102 +138,177 @@
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+  font-family: var(--font-mono);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow: hidden;
 }
 
-/* Scrollbar styling */
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+/* ============================================================
+   ANIMATED HUD BACKGROUND
+   ============================================================ */
+.hud-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
 }
 
-::-webkit-scrollbar-track {
-  background: var(--bg-tertiary);
-  border-radius: 5px;
+/* static perspective grid (animation removed for performance) */
+.hud-backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--grid-color) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-color) 1px, transparent 1px);
+  background-size: 44px 44px;
+  opacity: 0.7;
 }
 
+/* ambient glow blobs — static, painted once (no per-frame recompositing) */
+.hud-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(60px);
+  opacity: 0.3;
+}
+.hud-blob.b1 {
+  width: 480px; height: 480px;
+  background: radial-gradient(circle, var(--neon-cyan), transparent 70%);
+  top: -120px; left: -80px;
+}
+.hud-blob.b2 {
+  width: 420px; height: 420px;
+  background: radial-gradient(circle, var(--neon-purple), transparent 70%);
+  bottom: -140px; right: -60px;
+}
+.hud-blob.b3 {
+  width: 300px; height: 300px;
+  background: radial-gradient(circle, var(--neon-green), transparent 70%);
+  top: 40%; left: 55%;
+  opacity: 0.18;
+}
+
+/* scanline overlay — static, no blend mode (cheap to paint) */
+.hud-scanlines {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 240, 255, 0.02) 0px,
+    rgba(0, 240, 255, 0.02) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  opacity: 0.4;
+}
+
+/* ============================================================
+   SCROLLBAR
+   ============================================================ */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: linear-gradient(135deg, var(--primary-blue), var(--primary-purple));
+  background: linear-gradient(135deg, var(--neon-cyan), var(--neon-purple));
   border-radius: 5px;
-  border: 2px solid var(--bg-tertiary);
+  border: 2px solid var(--bg-primary);
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: linear-gradient(135deg, #6bb6ff, #b87fff);
+  background: linear-gradient(135deg, #5cf6ff, #c07dff);
 }
 
-/* Glassmorphism card effect */
+/* ============================================================
+   HUD UTILITIES
+   ============================================================ */
 .glass-card {
-  background: var(--glass-bg);
-  backdrop-filter: blur(10px);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-border);
   border-radius: 12px;
   box-shadow: var(--glass-shadow);
 }
 
-/* Glowing effect for interactive elements */
-.glow-effect {
+.hud-panel {
   position: relative;
-  transition: all 0.3s ease;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
 }
 
+/* corner brackets for the HUD frame */
+.hud-corners::before,
+.hud-corners::after {
+  content: '';
+  position: absolute;
+  width: 12px; height: 12px;
+  border-color: var(--accent-color);
+  border-style: solid;
+  opacity: 0.6;
+  pointer-events: none;
+}
+.hud-corners::before { top: 6px; left: 6px; border-width: 1px 0 0 1px; }
+.hud-corners::after { bottom: 6px; right: 6px; border-width: 0 1px 1px 0; }
+
+.neon-text {
+  text-shadow:
+    0 0 6px var(--glow-accent),
+    0 0 14px var(--glow-accent);
+}
+
+.neon-border {
+  border: 1px solid var(--accent-color);
+  box-shadow: 0 0 8px var(--glow-accent), inset 0 0 8px rgba(0,240,255,0.06);
+}
+
+.glow-effect { transition: all 0.3s var(--ease-hud); }
 .glow-effect:hover {
-  box-shadow: 0 0 20px rgba(88, 166, 255, 0.4);
+  box-shadow: 0 0 20px var(--glow-accent);
   transform: translateY(-1px);
 }
 
-/* Animated gradient background */
-@keyframes gradientShift {
-  0% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-  100% {
-    background-position: 0% 50%;
-  }
+/* pulsing status dot */
+.status-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--success-green);
+  box-shadow: 0 0 8px var(--success-green);
+  animation: statusPulse 2s ease-in-out infinite;
+}
+@keyframes statusPulse {
+  0%,100% { opacity: 1; box-shadow: 0 0 8px var(--success-green); }
+  50% { opacity: 0.5; box-shadow: 0 0 3px var(--success-green); }
 }
 
-.animated-gradient {
-  background: linear-gradient(
-    135deg,
-    rgba(88, 166, 255, 0.1),
-    rgba(168, 85, 247, 0.1),
-    rgba(0, 217, 255, 0.1)
-  );
-  background-size: 200% 200%;
-  animation: gradientShift 10s ease infinite;
+/* animated gradient text */
+.gradient-text {
+  background: linear-gradient(90deg, var(--neon-cyan), var(--neon-purple), var(--neon-cyan));
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: gradientText 6s linear infinite;
+}
+@keyframes gradientText {
+  to { background-position: 200% center; }
 }
 
-/* Neon text effect */
-.neon-text {
-  text-shadow:
-    0 0 10px rgba(88, 166, 255, 0.8),
-    0 0 20px rgba(88, 166, 255, 0.6),
-    0 0 30px rgba(88, 166, 255, 0.4);
+/* flicker (used sparingly on logo) */
+@keyframes flicker {
+  0%, 19%, 21%, 23%, 25%, 54%, 56%, 100% { opacity: 1; }
+  20%, 24%, 55% { opacity: 0.6; }
 }
 
-/* Button enhancements */
-button {
-  transition: all 0.2s ease;
-  cursor: pointer;
-}
+/* button base */
+button { transition: all 0.2s var(--ease-hud); cursor: pointer; }
+button:active { transform: scale(0.96); }
 
-button:active {
-  transform: scale(0.95);
-}
-
-/* Custom background support */
+/* custom background */
 .custom-background {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
   z-index: -1;
   opacity: 0.15;
   filter: blur(2px);
@@ -147,15 +320,21 @@ button:active {
 /* Live2D container */
 .live2d-container {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
-  width: 280px;
-  height: 320px;
+  right: 20px; bottom: 20px;
+  width: 280px; height: 320px;
   z-index: 9999;
   pointer-events: none;
 }
-
 .live2d-container canvas {
   width: 100% !important;
   height: 100% !important;
+}
+
+/* reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .hud-backdrop::before,
+  .hud-blob,
+  .hud-scanlines::after,
+  .status-dot,
+  .gradient-text { animation: none !important; }
 }

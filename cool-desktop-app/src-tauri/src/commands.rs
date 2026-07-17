@@ -2,7 +2,7 @@ use tauri::State;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use crate::ssh::{SshManager, SshConfig, TerminalSize, SessionInfo};
+use crate::ssh::{SshManager, SshConfig, TerminalSize, SessionInfo, RemoteFileItem};
 use crate::system::{SystemMetrics, ProcessInfo, get_system_metrics, get_top_processes};
 
 pub struct AppState {
@@ -13,13 +13,14 @@ pub struct AppState {
 pub async fn ssh_connect(
     config: SshConfig,
     state: State<'_, Arc<Mutex<AppState>>>,
+    app_handle: tauri::AppHandle,
 ) -> Result<String, String> {
     let ssh_manager = {
         let app_state = state.lock().await;
         Arc::clone(&app_state.ssh_manager)
     };
     ssh_manager
-        .create_session(config)
+        .create_session(config, app_handle)
         .await
         .map_err(|e| e.to_string())
 }
@@ -74,6 +75,21 @@ pub async fn terminal_resize(
 }
 
 #[tauri::command]
+pub async fn terminal_ready(
+    session_id: String,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<(), String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
+        .mark_ready(&session_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn list_sessions(
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<Vec<SessionInfo>, String> {
@@ -96,6 +112,38 @@ pub fn get_system_metrics_cmd() -> Result<SystemMetrics, String> {
 }
 
 #[tauri::command]
+pub async fn list_remote_files(
+    session_id: String,
+    path: String,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<Vec<RemoteFileItem>, String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
+        .list_files(&session_id, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn get_top_processes_cmd(limit: usize) -> Result<Vec<ProcessInfo>, String> {
     Ok(get_top_processes(limit))
+}
+
+#[tauri::command]
+pub async fn read_remote_file(
+    session_id: String,
+    path: String,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<String, String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
+        .read_file(&session_id, &path)
+        .await
+        .map_err(|e| e.to_string())
 }

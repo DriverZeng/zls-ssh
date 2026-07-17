@@ -2,16 +2,20 @@ import React, { useEffect, useRef } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { listen } from '@tauri-apps/api/event';
+import { terminalReady } from '../../utils/ssh';
 import '@xterm/xterm/css/xterm.css';
 
 interface TerminalComponentProps {
   sessionId: string;
+  isActive: boolean;
   onData?: (data: string) => void;
   onResize?: (cols: number, rows: number) => void;
 }
 
 export const TerminalComponent: React.FC<TerminalComponentProps> = ({
   sessionId,
+  isActive,
   onData,
   onResize,
 }) => {
@@ -19,8 +23,16 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
 
+  // Hold the latest callbacks in refs so the terminal is created only once.
+  // (Passing them as effect deps recreated the terminal on every parent
+  // re-render, wiping the screen and looking like a disconnect.)
+  const onDataRef = useRef(onData);
+  const onResizeRef = useRef(onResize);
+  onDataRef.current = onData;
+  onResizeRef.current = onResize;
+
   useEffect(() => {
-    if (!terminalRef.current) return;
+    if (!terminalRef.current || xtermRef.current) return;
 
     const term = new Terminal({
       cursorBlink: true,
@@ -49,40 +61,133 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
     xtermRef.current = term;
     fitAddonRef.current = fitAddon;
 
-    if (onData) {
-      term.onData((data) => {
-        onData(data);
-      });
-    }
+    // Auto focus the terminal
+    term.focus();
 
-    if (onResize) {
-      term.onResize(({ cols, rows }) => {
-        onResize(cols, rows);
-      });
-    }
+    term.onData((data) => {
+      onDataRef.current?.(data);
+    });
+
+    term.onResize(({ cols, rows }) => {
+      onResizeRef.current?.(cols, rows);
+    });
 
     const handleResize = () => {
+      // Skip when hidden/detached (0×0) — fitting then would corrupt cols/rows.
+      const el = terminalRef.current;
+      if (!el || el.offsetWidth === 0 || el.offsetHeight === 0) return;
       fitAddon.fit();
-      if (onResize) {
-        onResize(term.cols, term.rows);
-      }
+      onResizeRef.current?.(term.cols, term.rows);
     };
 
     window.addEventListener('resize', handleResize);
 
+    // Ctrl + wheel adjusts the font size (like Xshell / VS Code terminal).
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const current = term.options.fontSize ?? 14;
+      const next = e.deltaY < 0 ? current + 1 : current - 1;
+      const clamped = Math.max(6, Math.min(40, next));
+      if (clamped !== current) {
+        term.options.fontSize = clamped;
+        fitAddon.fit();
+        onResizeRef.current?.(term.cols, term.rows);
+      }
+    };
+
+    const el = terminalRef.current;
+    el.addEventListener('wheel', handleWheel, { passive: false });
+
     return () => {
       window.removeEventListener('resize', handleResize);
+      el.removeEventListener('wheel', handleWheel);
       term.dispose();
+      xtermRef.current = null;
+    };
+  }, []);
+
+  // Setup SSH output listener separately
+  useEffect(() => {
+    if (!xtermRef.current) return;
+
+    const eventName = `ssh-output-${sessionId}`;
+    console.log('Setting up listener for event:', eventName);
+
+    const unlisten = listen<number[]>(eventName, (event) => {
+      if (xtermRef.current && event.payload) {
+        // Convert number array to Uint8Array
+        const data = new Uint8Array(event.payload);
+        const text = new TextDecoder().decode(data);
+        console.log('Received SSH output:', text.substring(0, 100));
+        xtermRef.current.write(data);
+      }
+    });
+
+    // Only tell the backend to flush buffered output once the listener is
+    // actually registered — otherwise the initial shell prompt (emitted right
+    // after the shell opens) races ahead of this listener and is lost.
+    unlisten.then(() => {
+      terminalReady(sessionId).catch((err) =>
+        console.error('Failed to signal terminal ready:', err)
+      );
+    });
+
+    return () => {
+      unlisten.then(fn => fn());
     };
   }, [sessionId]);
+
+  // Focus terminal when it becomes active
+  useEffect(() => {
+    if (isActive && xtermRef.current) {
+      setTimeout(() => {
+        xtermRef.current?.focus();
+      }, 50);
+    }
+  }, [isActive]);
+
+  // Auto focus when terminal becomes visible
+  useEffect(() => {
+    if (!terminalRef.current || !xtermRef.current) return;
+
+    const element = terminalRef.current;
+    const term = xtermRef.current;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting && isActive) {
+            // Terminal is visible and active, focus it
+            setTimeout(() => {
+              term.focus();
+            }, 50);
+          }
+        });
+      },
+      { threshold: 0.1 }
+    );
+
+    observer.observe(element);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [isActive]);
 
   return (
     <div
       ref={terminalRef}
+      onClick={() => {
+        if (xtermRef.current) {
+          xtermRef.current.focus();
+        }
+      }}
       style={{
         width: '100%',
         height: '100%',
         padding: '8px',
+        cursor: 'text',
       }}
     />
   );

@@ -2,15 +2,30 @@ use russh::client::{self, Handle, Handler};
 use russh::*;
 use russh_keys::key;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::mpsc;
+use tauri::Emitter;
 
-use super::types::{AuthMethod, SshConfig, TerminalSize};
+use super::types::{AuthMethod, SshConfig, TerminalSize, RemoteFileItem};
+
+/// Control messages sent to the single task that owns the shell channel.
+/// Keeping read/write/resize on one task avoids lock contention on the channel.
+enum SessionControl {
+    Write(Vec<u8>),
+    Resize(u32, u32),
+    /// Sent once the frontend has registered its output listener. Until this
+    /// arrives, shell output is buffered rather than emitted, so the initial
+    /// prompt isn't lost in the gap between connect and listener registration.
+    Ready,
+}
 
 pub struct SshSession {
     pub session_id: String,
     pub config: SshConfig,
     handle: Option<Handle<ClientHandler>>,
-    channel: Arc<Mutex<Option<Channel<client::Msg>>>>,
+    control_tx: Option<mpsc::UnboundedSender<SessionControl>>,
+    /// Jump-host handles kept alive for the lifetime of the session. Dropping
+    /// them would tear down the tunnel the target connection rides on.
+    jump_handles: Vec<Handle<ClientHandler>>,
 }
 
 struct ClientHandler;
@@ -33,58 +48,250 @@ impl SshSession {
             session_id,
             config,
             handle: None,
-            channel: Arc::new(Mutex::new(None)),
+            control_tx: None,
+            jump_handles: Vec::new(),
         }
     }
 
-    pub async fn connect(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let config = Arc::new(client::Config::default());
-        let handler = ClientHandler;
-
-        let mut session = client::connect(
-            config,
-            (self.config.host.as_str(), self.config.port),
-            handler,
-        )
-        .await?;
-
-        let auth_result = match &self.config.auth {
+    /// Authenticate an already-opened session handle with the given config's
+    /// credentials. Shared by direct and tunneled connections.
+    async fn authenticate(
+        session: &mut Handle<ClientHandler>,
+        config: &SshConfig,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let auth_result = match &config.auth {
             AuthMethod::Password { password } => {
+                println!("Using password authentication");
                 session
-                    .authenticate_password(self.config.username.clone(), password.clone())
-                    .await?
+                    .authenticate_password(config.username.clone(), password.clone())
+                    .await
+                    .map_err(|e| {
+                        eprintln!("Password authentication failed: {}", e);
+                        e
+                    })?
             }
             AuthMethod::PublicKey {
                 private_key_path,
                 passphrase,
             } => {
-                let key_pair = russh_keys::load_secret_key(private_key_path, passphrase.as_deref())?;
+                println!("Using public key authentication from {}", private_key_path);
+                let key_pair = russh_keys::load_secret_key(private_key_path, passphrase.as_deref())
+                    .map_err(|e| {
+                        eprintln!("Failed to load private key: {}", e);
+                        e
+                    })?;
                 session
-                    .authenticate_publickey(self.config.username.clone(), Arc::new(key_pair))
-                    .await?
+                    .authenticate_publickey(config.username.clone(), Arc::new(key_pair))
+                    .await
+                    .map_err(|e| {
+                        eprintln!("Public key authentication failed: {}", e);
+                        e
+                    })?
             }
         };
 
         if !auth_result {
+            eprintln!("Authentication returned false");
             return Err("Authentication failed".into());
         }
+        Ok(())
+    }
 
-        let channel = session.channel_open_session().await?;
-        channel.request_pty(false, "xterm", 80, 24, 0, 0, &[]).await?;
-        channel.request_shell(false).await?;
+    /// Establish an authenticated handle to `config.host`, tunneling through
+    /// `config.jump` if present. Any intermediate jump-host handles are pushed
+    /// into `jump_handles` so the caller can keep them alive for the session.
+    async fn establish(
+        config: &SshConfig,
+        jump_handles: &mut Vec<Handle<ClientHandler>>,
+    ) -> Result<Handle<ClientHandler>, Box<dyn std::error::Error>> {
+        let client_config = Arc::new(client::Config::default());
 
-        *self.channel.lock().await = Some(channel);
+        let mut session = match &config.jump {
+            None => {
+                println!("Connecting directly to {}:{}...", config.host, config.port);
+                client::connect(
+                    client_config,
+                    (config.host.as_str(), config.port),
+                    ClientHandler,
+                )
+                .await
+                .map_err(|e| {
+                    eprintln!("Failed to connect: {}", e);
+                    e
+                })?
+            }
+            Some(jump) => {
+                println!(
+                    "Connecting via jump host {}:{} to {}:{}...",
+                    jump.host, jump.port, config.host, config.port
+                );
+                // Recursively establish the jump-host connection first.
+                let jump_handle = Box::pin(Self::establish(jump, jump_handles)).await?;
+
+                // Open a direct-tcpip channel from the jump host to the target.
+                let channel = jump_handle
+                    .channel_open_direct_tcpip(
+                        config.host.clone(),
+                        config.port as u32,
+                        "127.0.0.1",
+                        0,
+                    )
+                    .await
+                    .map_err(|e| {
+                        eprintln!("Failed to open tunnel channel on jump host: {}", e);
+                        e
+                    })?;
+
+                // Keep the jump handle alive; dropping it tears down the tunnel.
+                jump_handles.push(jump_handle);
+
+                // Run the SSH handshake with the target over the tunnel stream.
+                client::connect_stream(client_config, channel.into_stream(), ClientHandler)
+                    .await
+                    .map_err(|e| {
+                        eprintln!("Failed to connect over tunnel: {}", e);
+                        e
+                    })?
+            }
+        };
+
+        println!("Connected, authenticating as {}...", config.username);
+        Self::authenticate(&mut session, config).await?;
+        Ok(session)
+    }
+
+    pub async fn connect(&mut self, app_handle: tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+        let mut jump_handles = Vec::new();
+        let session = Self::establish(&self.config, &mut jump_handles).await?;
+        self.jump_handles = jump_handles;
+
+        println!("Authenticated successfully, opening channel...");
+
+        let channel = session.channel_open_session().await
+            .map_err(|e| {
+                eprintln!("Failed to open channel: {}", e);
+                e
+            })?;
+
+        println!("Channel opened, requesting PTY...");
+        channel.request_pty(true, "xterm", 80, 24, 0, 0, &[]).await
+            .map_err(|e| {
+                eprintln!("Failed to request PTY: {}", e);
+                e
+            })?;
+
+        println!("PTY requested, requesting shell...");
+        channel.request_shell(true).await
+            .map_err(|e| {
+                eprintln!("Failed to request shell: {}", e);
+                e
+            })?;
+
+        println!("SSH session established successfully!");
+
         self.handle = Some(session);
+
+        // Single control channel drives writes and resizes; the owning task
+        // also reads output. One task owning the channel avoids the deadlock
+        // that arose when separate reader/writer tasks fought over a lock.
+        let (control_tx, mut control_rx) = mpsc::unbounded_channel::<SessionControl>();
+        self.control_tx = Some(control_tx);
+
+        let session_id = self.session_id.clone();
+        let app_handle_clone = app_handle.clone();
+
+        tokio::spawn(async move {
+            println!("Starting channel handler for session {}", session_id);
+            let mut channel = channel;
+
+            // Buffer output until the frontend signals it has registered its
+            // listener (SessionControl::Ready). Emitting before then would drop
+            // early output such as the first shell prompt.
+            let mut ready = false;
+            let mut pending: Vec<u8> = Vec::new();
+
+            let emit = |data: &[u8]| {
+                let _ = app_handle_clone.emit(&format!("ssh-output-{}", session_id), data.to_vec());
+            };
+
+            loop {
+                tokio::select! {
+                    // Drain control messages (input / resize / ready) from the frontend.
+                    ctrl = control_rx.recv() => {
+                        match ctrl {
+                            Some(SessionControl::Write(data)) => {
+                                if let Err(e) = channel.data(&data[..]).await {
+                                    eprintln!("Failed to write to SSH channel: {}", e);
+                                    break;
+                                }
+                            }
+                            Some(SessionControl::Resize(cols, rows)) => {
+                                if let Err(e) = channel.window_change(cols, rows, 0, 0).await {
+                                    eprintln!("Failed to resize SSH channel: {}", e);
+                                }
+                            }
+                            Some(SessionControl::Ready) => {
+                                if !ready {
+                                    ready = true;
+                                    if !pending.is_empty() {
+                                        emit(&pending);
+                                        pending.clear();
+                                    }
+                                }
+                            }
+                            None => {
+                                println!("Control channel closed for session {}", session_id);
+                                break;
+                            }
+                        }
+                    }
+                    // Read output from the server.
+                    msg = channel.wait() => {
+                        match msg {
+                            Some(ChannelMsg::Data { ref data }) => {
+                                if ready {
+                                    emit(data);
+                                } else {
+                                    pending.extend_from_slice(data);
+                                }
+                            }
+                            Some(ChannelMsg::ExtendedData { ref data, .. }) => {
+                                if ready {
+                                    emit(data);
+                                } else {
+                                    pending.extend_from_slice(data);
+                                }
+                            }
+                            Some(ChannelMsg::Eof) => {
+                                println!("SSH channel EOF for session {}", session_id);
+                                break;
+                            }
+                            Some(ChannelMsg::ExitStatus { exit_status }) => {
+                                println!("SSH process exited with status {}", exit_status);
+                            }
+                            Some(_) => {}
+                            None => {
+                                println!("SSH channel closed for session {}", session_id);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            println!("Channel handler stopped for session {}", session_id);
+        });
 
         Ok(())
     }
 
     pub async fn write_data(&self, data: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(channel) = self.channel.lock().await.as_mut() {
-            channel.data(data).await?;
+        if let Some(tx) = &self.control_tx {
+            tx.send(SessionControl::Write(data.to_vec()))
+                .map_err(|e| format!("Failed to send write request: {}", e))?;
             Ok(())
         } else {
-            Err("Channel not initialized".into())
+            Err("Write channel not initialized".into())
         }
     }
 
@@ -92,10 +299,20 @@ impl SshSession {
         &self,
         size: TerminalSize,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(channel) = self.channel.lock().await.as_mut() {
-            channel
-                .window_change(size.cols, size.rows, 0, 0)
-                .await?;
+        if let Some(tx) = &self.control_tx {
+            tx.send(SessionControl::Resize(size.cols, size.rows))
+                .map_err(|e| format!("Failed to send resize request: {}", e))?;
+            Ok(())
+        } else {
+            Err("Channel not initialized".into())
+        }
+    }
+
+    /// Signal that the frontend listener is ready; flushes buffered output.
+    pub async fn mark_ready(&self) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(tx) = &self.control_tx {
+            tx.send(SessionControl::Ready)
+                .map_err(|e| format!("Failed to send ready signal: {}", e))?;
             Ok(())
         } else {
             Err("Channel not initialized".into())
@@ -103,16 +320,141 @@ impl SshSession {
     }
 
     pub async fn disconnect(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(channel) = self.channel.lock().await.take() {
-            channel.eof().await?;
-        }
+        // Dropping the control sender ends the channel-handler task, which
+        // owns and drops the channel.
+        self.control_tx = None;
         if let Some(handle) = self.handle.take() {
             handle.disconnect(Disconnect::ByApplication, "", "").await?;
         }
+        // Drop jump-host handles last so the target disconnect can still ride
+        // the tunnel on its way out.
+        self.jump_handles.clear();
         Ok(())
     }
 
     pub fn is_connected(&self) -> bool {
         self.handle.is_some()
+    }
+
+    pub async fn list_files(&self, path: &str) -> Result<Vec<RemoteFileItem>, Box<dyn std::error::Error>> {
+        let handle = self.handle.as_ref().ok_or("Session not connected")?;
+        let mut channel = handle.channel_open_session().await?;
+
+        // Simple: cd to path and list files
+        let command = format!("cd {} 2>/dev/null && pwd && ls -la --color=never", path);
+        println!("Executing: {}", command);
+
+        channel.exec(true, command).await?;
+
+        let mut output = Vec::new();
+        loop {
+            match channel.wait().await {
+                Some(msg) => match msg {
+                    ChannelMsg::Data { ref data } => output.extend_from_slice(data),
+                    ChannelMsg::ExtendedData { ref data, .. } => output.extend_from_slice(data),
+                    ChannelMsg::Eof | ChannelMsg::ExitStatus { .. } => break,
+                    _ => {}
+                }
+                None => break,
+            }
+        }
+
+        let output_str = String::from_utf8_lossy(&output);
+        let mut lines = output_str.lines();
+
+        // First line is pwd output
+        let actual_path = lines.next()
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.starts_with('/'))
+            .unwrap_or_else(|| path.to_string());
+
+        println!("Path: {}", actual_path);
+
+        let mut files = Vec::new();
+
+        // Parse ls -la output
+        for line in lines {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with("total ") {
+                continue;
+            }
+
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() < 9 {
+                continue;
+            }
+
+            let permissions = parts[0];
+            let is_directory = permissions.starts_with('d');
+            let size = parts[4].parse::<u64>().unwrap_or(0);
+            let name = parts[8..].join(" ");
+
+            // Skip . and ..
+            if name == "." || name == ".." {
+                continue;
+            }
+
+            let file_path = if actual_path == "/" {
+                format!("/{}", name)
+            } else {
+                format!("{}/{}", actual_path, name)
+            };
+
+            files.push(RemoteFileItem {
+                name,
+                path: file_path,
+                is_directory,
+                size,
+                modified: None,
+                permissions: Some(permissions.to_string()),
+            });
+        }
+
+        // Add parent dir if not root
+        if actual_path != "/" {
+            let parent_path = std::path::Path::new(&actual_path)
+                .parent()
+                .and_then(|p| p.to_str())
+                .unwrap_or("/")
+                .to_string();
+
+            files.insert(0, RemoteFileItem {
+                name: "..".to_string(),
+                path: parent_path,
+                is_directory: true,
+                size: 0,
+                modified: None,
+                permissions: Some("drwxr-xr-x".to_string()),
+            });
+        }
+
+        println!("Loaded {} files", files.len());
+        Ok(files)
+    }
+
+    pub async fn read_file(&self, path: &str) -> Result<String, Box<dyn std::error::Error>> {
+        let handle = self.handle.as_ref().ok_or("Session not connected")?;
+        let mut channel = handle.channel_open_session().await?;
+
+        let command = format!("cat {}", path);
+        println!("Reading file: {}", command);
+
+        channel.exec(true, command).await?;
+
+        let mut output = Vec::new();
+        loop {
+            match channel.wait().await {
+                Some(msg) => match msg {
+                    ChannelMsg::Data { ref data } => output.extend_from_slice(data),
+                    ChannelMsg::ExtendedData { ref data, .. } => output.extend_from_slice(data),
+                    ChannelMsg::Eof | ChannelMsg::ExitStatus { .. } => break,
+                    _ => {}
+                }
+                None => break,
+            }
+        }
+
+        let content = String::from_utf8_lossy(&output).to_string();
+        Ok(content)
     }
 }

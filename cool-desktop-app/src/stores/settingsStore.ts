@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-export type ThemeMode = 'light' | 'dark';
-export type ThemePreset = 'default' | 'ocean' | 'forest' | 'sunset' | 'midnight';
+export type ThemeMode = 'dark';
+export type ThemePreset = 'default' | 'gryffindor' | 'ravenclaw' | 'hufflepuff' | 'slytherin';
 
 interface Theme {
   mode: ThemeMode;
@@ -15,7 +15,6 @@ interface Theme {
 interface SettingsState {
   theme: Theme;
   setTheme: (theme: Theme) => void;
-  toggleThemeMode: () => void;
   setThemePreset: (preset: ThemePreset) => void;
   setFontSize: (size: number) => void;
   setFontFamily: (family: string) => void;
@@ -33,14 +32,6 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       setTheme: (theme: Theme) => set({ theme }),
-
-      toggleThemeMode: () =>
-        set((state) => ({
-          theme: {
-            ...state.theme,
-            mode: state.theme.mode === 'dark' ? 'light' : 'dark',
-          },
-        })),
 
       setThemePreset: (preset: ThemePreset) =>
         set((state) => ({

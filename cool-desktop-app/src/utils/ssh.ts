@@ -5,6 +5,9 @@ export interface SshConfig {
   port: number;
   username: string;
   auth: AuthMethod;
+  /** Optional jump host (bastion). When set, the connection is tunneled
+   *  through it before reaching the target host. */
+  jump?: SshConfig | null;
 }
 
 export type AuthMethod =
@@ -40,6 +43,10 @@ export const terminalResize = async (
   rows: number
 ): Promise<void> => {
   return await invoke('terminal_resize', { sessionId, cols, rows });
+};
+
+export const terminalReady = async (sessionId: string): Promise<void> => {
+  return await invoke('terminal_ready', { sessionId });
 };
 
 export const listSessions = async (): Promise<SessionInfo[]> => {

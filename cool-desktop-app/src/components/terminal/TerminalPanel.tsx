@@ -1,22 +1,24 @@
 import React, { useState } from 'react';
 import { TerminalComponent } from './TerminalComponent';
-import { terminalWrite, terminalResize, sshDisconnect } from '../../utils/ssh';
-import { useSessionStore } from '../../stores/sessionStore';
+import { terminalWrite, terminalResize } from '../../utils/ssh';
 
 interface TerminalPanelProps {
   sessionId: string;
+  isActive: boolean;
 }
 
-export const TerminalPanel: React.FC<TerminalPanelProps> = ({ sessionId }) => {
+export const TerminalPanel: React.FC<TerminalPanelProps> = ({ sessionId, isActive }) => {
   const [error, setError] = useState<string | null>(null);
-  const { removeSession } = useSessionStore();
 
   const handleData = async (data: string) => {
     try {
+      console.log('Terminal input:', data, 'bytes:', data.length);
       const encoder = new TextEncoder();
       const bytes = encoder.encode(data);
       await terminalWrite(sessionId, Array.from(bytes));
+      console.log('Sent to backend:', Array.from(bytes));
     } catch (err) {
+      console.error('Failed to write to terminal:', err);
       setError(`Failed to write to terminal: ${err}`);
     }
   };
@@ -26,15 +28,6 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ sessionId }) => {
       await terminalResize(sessionId, cols, rows);
     } catch (err) {
       console.error('Failed to resize terminal:', err);
-    }
-  };
-
-  const handleClose = async () => {
-    try {
-      await sshDisconnect(sessionId);
-      removeSession(sessionId);
-    } catch (err) {
-      setError(`Failed to close session: ${err}`);
     }
   };
 
@@ -48,34 +41,6 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ sessionId }) => {
         backgroundColor: 'var(--bg-secondary)',
       }}
     >
-      <div
-        style={{
-          height: '32px',
-          backgroundColor: 'var(--bg-tertiary)',
-          borderBottom: '1px solid var(--border-color)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 12px',
-        }}
-      >
-        <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-          Session: {sessionId.substring(0, 8)}...
-        </span>
-        <button
-          onClick={handleClose}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: 'var(--text-secondary)',
-            cursor: 'pointer',
-            fontSize: '16px',
-          }}
-        >
-          ✕
-        </button>
-      </div>
-
       {error && (
         <div
           style={{
@@ -92,6 +57,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ sessionId }) => {
       <div style={{ flex: 1, overflow: 'hidden' }}>
         <TerminalComponent
           sessionId={sessionId}
+          isActive={isActive}
           onData={handleData}
           onResize={handleResize}
         />

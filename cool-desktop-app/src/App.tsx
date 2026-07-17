@@ -1,24 +1,29 @@
 import { useEffect, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { TopBar } from './components/layout/TopBar';
 import { SessionManager } from './components/session/SessionManager';
-import { TerminalPanel } from './components/terminal/TerminalPanel';
+import { TerminalHost } from './components/terminal/TerminalHost';
 import { FileExplorer } from './components/file/FileExplorer';
+import { FileViewer } from './components/file/FileViewer';
 import { PerformanceMonitor } from './components/performance/PerformanceMonitor';
 import { BatchExecution } from './components/batch/BatchExecution';
 import { AIAssistant } from './components/ai/AIAssistant';
-import { Live2DWidget } from './components/widgets/Live2DWidget';
+import { ResizeHandle } from './components/common/ResizeHandle';
 import { useSettingsStore } from './stores/settingsStore';
 import { useSessionStore } from './stores/sessionStore';
+import { useFileTabStore } from './stores/fileTabStore';
 import { useLayoutStore } from './stores/layoutStore';
 import { useKeyboardShortcuts, DEFAULT_KEY_BINDINGS } from './hooks/useKeyboardShortcuts';
 import { Icon } from './components/common/Icon';
+import { sshDisconnect } from './utils/ssh';
 import './styles/globals.css';
 
 type LeftSidebarView = 'fileExplorer' | 'sessionManager' | 'batchExecution' | 'monitor';
 
 function App() {
-  const { theme, toggleThemeMode } = useSettingsStore();
-  const { activeSessionId } = useSessionStore();
+  const { theme } = useSettingsStore();
+  const { tabs, activeSessionId, focusSession, removeSession } = useSessionStore();
+  const { fileTabs, activeFileTabId, setActiveFileTab, removeFileTab } = useFileTabStore();
   const {
     leftSidebarVisible,
     rightSidebarVisible,
@@ -29,13 +34,36 @@ function App() {
     toggleLeftSidebar,
     toggleRightSidebar,
     toggleBottomPanel,
+    setLeftSidebarWidth,
+    setRightSidebarWidth,
+    setBottomPanelHeight,
   } = useLayoutStore();
   const [leftView, setLeftView] = useState<LeftSidebarView>('sessionManager');
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [booting, setBooting] = useState(true);
 
   useEffect(() => {
-    document.body.className = theme.mode;
-  }, [theme.mode]);
+    const t = setTimeout(() => setBooting(false), 1600);
+    return () => clearTimeout(t);
+  }, []);
+
+  const handleCloseTab = async (sessionId: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    try {
+      await sshDisconnect(sessionId);
+    } catch (err) {
+      console.error('Failed to disconnect:', err);
+    } finally {
+      removeSession(sessionId);
+    }
+  };
+
+  useEffect(() => {
+    const themeClass = theme.preset === 'default' ? 'dark' : theme.preset;
+    document.body.className = themeClass;
+  }, [theme.preset]);
 
   useKeyboardShortcuts([
     {
@@ -49,10 +77,6 @@ function App() {
     {
       ...DEFAULT_KEY_BINDINGS.TOGGLE_BOTTOM_PANEL,
       action: toggleBottomPanel,
-    },
-    {
-      ...DEFAULT_KEY_BINDINGS.TOGGLE_THEME,
-      action: toggleThemeMode,
     },
     {
       ...DEFAULT_KEY_BINDINGS.SHOW_SHORTCUTS,
@@ -82,20 +106,93 @@ function App() {
       color: 'var(--text-primary)',
       display: 'flex',
       flexDirection: 'column',
-      overflow: 'hidden'
+      overflow: 'hidden',
+      position: 'relative',
     }}>
+      {/* Animated HUD background */}
+      <div className="hud-backdrop">
+        <div className="hud-blob b1" />
+        <div className="hud-blob b2" />
+        <div className="hud-blob b3" />
+      </div>
+      <div className="hud-scanlines" />
+
+      {/* Boot sequence overlay */}
+      <AnimatePresence>
+        {booting && (
+          <motion.div
+            initial={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 10000,
+              background: 'var(--bg-primary)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '20px',
+            }}
+          >
+            <motion.div
+              initial={{ scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ duration: 0.5, ease: [0.34, 1.56, 0.64, 1] }}
+              className="gradient-text"
+              style={{
+                fontFamily: 'var(--font-display)',
+                fontSize: '32px',
+                fontWeight: 900,
+                letterSpacing: '4px',
+              }}
+            >
+              ZLS · SSH
+            </motion.div>
+            <div style={{
+              width: '220px',
+              height: '3px',
+              background: 'var(--bg-tertiary)',
+              borderRadius: '2px',
+              overflow: 'hidden',
+            }}>
+              <motion.div
+                initial={{ width: '0%' }}
+                animate={{ width: '100%' }}
+                transition={{ duration: 1.3, ease: 'easeInOut' }}
+                style={{
+                  height: '100%',
+                  background: 'linear-gradient(90deg, var(--neon-cyan), var(--neon-purple))',
+                  boxShadow: '0 0 10px var(--glow-accent)',
+                }}
+              />
+            </div>
+            <div style={{
+              fontFamily: 'var(--font-hud)',
+              fontSize: '11px',
+              color: 'var(--text-secondary)',
+              letterSpacing: '2px',
+            }}>
+              INITIALIZING SECURE SHELL...
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <TopBar />
       <div style={{
         flex: 1,
         display: 'flex',
-        overflow: 'hidden'
+        overflow: 'hidden',
+        position: 'relative',
+        zIndex: 1,
       }}>
         {/* Left Activity Bar */}
         <div style={{
           width: '56px',
-          background: 'linear-gradient(180deg, rgba(88, 166, 255, 0.05) 0%, rgba(168, 85, 247, 0.05) 100%)',
-          backdropFilter: 'blur(10px)',
-          borderRight: '1px solid rgba(88, 166, 255, 0.15)',
+          background: 'linear-gradient(180deg, rgba(0, 240, 255, 0.06) 0%, rgba(168, 85, 247, 0.06) 100%)',
+          borderRight: '1px solid var(--border-color)',
           display: 'flex',
           flexDirection: 'column',
           padding: '12px 0',
@@ -132,9 +229,18 @@ function App() {
           <div style={{
             width: `${leftSidebarWidth}px`,
             borderRight: '1px solid var(--border-color)',
-            overflow: 'hidden'
+            overflow: 'hidden',
+            position: 'relative'
           }}>
             {renderLeftSidebar()}
+            <ResizeHandle
+              direction="horizontal"
+              onResize={(delta) => {
+                const newWidth = Math.max(200, Math.min(600, leftSidebarWidth + delta));
+                setLeftSidebarWidth(newWidth);
+              }}
+              style={{ right: '-2px' }}
+            />
           </div>
         )}
 
@@ -145,24 +251,290 @@ function App() {
           display: 'flex',
           flexDirection: 'column'
         }}>
-          <div style={{ flex: 1, overflow: 'hidden' }}>
-            {activeSessionId ? (
-              <TerminalPanel sessionId={activeSessionId} />
-            ) : (
-              <div style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                height: '100%',
-                color: 'var(--text-secondary)',
-                fontSize: '14px',
-                gap: '16px'
-              }}>
-                <Icon name="VscTerminal" size={48} />
-                <div>Create a new SSH session to get started</div>
-                <div style={{ fontSize: '12px' }}>Click the + button in the Sessions panel</div>
+          {/* Tab Bar */}
+          {(tabs.length > 0 || fileTabs.length > 0) && (
+            <div style={{
+              display: 'flex',
+              backgroundColor: 'var(--bg-secondary)',
+              borderBottom: '1px solid var(--border-color)',
+              overflowX: 'auto',
+              overflowY: 'hidden',
+            }}>
+              {/* Terminal Tabs */}
+              {tabs.map((tab) => {
+                const isActive = activeSessionId === tab.sessionId && !activeFileTabId;
+                return (
+                <motion.div
+                  key={tab.sessionId}
+                  layout
+                  draggable
+                  onDragStartCapture={(e: React.DragEvent) => {
+                    e.dataTransfer.setData('application/x-session-id', tab.sessionId);
+                    e.dataTransfer.effectAllowed = 'move';
+                  }}
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+                  onClick={() => {
+                    // focusSession syncs the split layout to this session; a
+                    // plain setActiveSession would only move the highlight and
+                    // leave the previous session's terminal on screen.
+                    focusSession(tab.sessionId);
+                    setActiveFileTab(null);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '8px 16px',
+                    cursor: 'pointer',
+                    backgroundColor: isActive ? 'var(--bg-primary)' : 'transparent',
+                    borderRight: '1px solid var(--border-color)',
+                    borderBottom: isActive
+                      ? '2px solid var(--accent-color)'
+                      : '2px solid transparent',
+                    boxShadow: isActive ? 'inset 0 -8px 16px -12px var(--glow-accent)' : 'none',
+                    minWidth: '150px',
+                    maxWidth: '200px',
+                    transition: 'all 0.2s',
+                  }}
+                  onMouseEnter={(e) => {
+                    if (!isActive) {
+                      e.currentTarget.style.backgroundColor = 'var(--hover-bg)';
+                    }
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!isActive) {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                    }
+                  }}
+                >
+                  <span style={{
+                    color: isActive ? 'var(--accent-color)' : 'var(--text-secondary)',
+                    display: 'flex',
+                  }}>
+                    <Icon name="VscTerminal" size={14} />
+                  </span>
+                  <span style={{
+                    flex: 1,
+                    fontSize: '13px',
+                    fontWeight: isActive ? 600 : 400,
+                    color: 'var(--text-primary)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}>
+                    {tab.displayName}
+                  </span>
+                  <button
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleCloseTab(tab.sessionId, e);
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--text-secondary)',
+                      cursor: 'pointer',
+                      fontSize: '14px',
+                      padding: '2px 4px',
+                      borderRadius: '3px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transition: 'all 0.2s',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = 'var(--neon-pink)';
+                      e.currentTarget.style.color = 'white';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.color = 'var(--text-secondary)';
+                    }}
+                  >
+                    ✕
+                  </button>
+                </motion.div>
+                );
+              })}
+
+              {/* File Tabs */}
+              {fileTabs.map((fileTab) => {
+                const isActive = activeFileTabId === fileTab.id;
+                return (
+                <motion.div
+                  key={fileTab.id}
+                  layout
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+                  onClick={() => setActiveFileTab(fileTab.id)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '8px 16px',
+                    cursor: 'pointer',
+                    backgroundColor: isActive ? 'var(--bg-primary)' : 'transparent',
+                    borderRight: '1px solid var(--border-color)',
+                    borderBottom: isActive
+                      ? '2px solid var(--accent-color)'
+                      : '2px solid transparent',
+                    boxShadow: isActive ? 'inset 0 -8px 16px -12px var(--glow-accent)' : 'none',
+                    minWidth: '150px',
+                    maxWidth: '200px',
+                    transition: 'all 0.2s',
+                  }}
+                  onMouseEnter={(e) => {
+                    if (!isActive) {
+                      e.currentTarget.style.backgroundColor = 'var(--hover-bg)';
+                    }
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!isActive) {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                    }
+                  }}
+                >
+                  <span style={{
+                    color: isActive ? 'var(--accent-color)' : 'var(--text-secondary)',
+                    display: 'flex',
+                  }}>
+                    <Icon name="VscFile" size={14} />
+                  </span>
+                  <span style={{
+                    flex: 1,
+                    fontSize: '13px',
+                    fontWeight: isActive ? 600 : 400,
+                    color: 'var(--text-primary)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}>
+                    {fileTab.fileName}
+                  </span>
+                  <button
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      removeFileTab(fileTab.id);
+                    }}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--text-secondary)',
+                      cursor: 'pointer',
+                      fontSize: '14px',
+                      padding: '2px 4px',
+                      borderRadius: '3px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transition: 'all 0.2s',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = 'var(--neon-pink)';
+                      e.currentTarget.style.color = 'white';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.color = 'var(--text-secondary)';
+                    }}
+                  >
+                    ✕
+                  </button>
+                </motion.div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Terminal Content */}
+          <div style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
+            {/* Persistent terminals live in TerminalHost and are portaled into
+                the drag-resizable split layout. They stay mounted (SSH alive)
+                even while a file tab is shown on top. */}
+            {tabs.length > 0 && <TerminalHost hidden={!!activeFileTabId} />}
+
+            {/* File viewers overlay on top of the terminals when active. */}
+            {fileTabs.map((fileTab) => (
+              <div
+                key={fileTab.id}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  display: activeFileTabId === fileTab.id ? 'block' : 'none',
+                }}
+              >
+                <FileViewer
+                  sessionId={fileTab.sessionId}
+                  filePath={fileTab.filePath}
+                  fileName={fileTab.fileName}
+                  onClose={() => removeFileTab(fileTab.id)}
+                />
               </div>
+            ))}
+
+            {/* Empty state when there is nothing to show. */}
+            {tabs.length === 0 && fileTabs.length === 0 && (
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  height: '100%',
+                  color: 'var(--text-secondary)',
+                  fontSize: '14px',
+                  gap: '20px'
+                }}
+              >
+                <div
+                  style={{
+                    width: '96px',
+                    height: '96px',
+                    borderRadius: '50%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    border: '1px solid var(--accent-color)',
+                    background: 'radial-gradient(circle, rgba(0,240,255,0.08), transparent)',
+                    color: 'var(--accent-color)',
+                    boxShadow: '0 0 30px var(--glow-accent)',
+                  }}
+                >
+                  <Icon name="VscTerminal" size={44} />
+                </div>
+                <div
+                  className="gradient-text"
+                  style={{
+                    fontFamily: 'var(--font-display)',
+                    fontSize: '20px',
+                    fontWeight: 700,
+                    letterSpacing: '2px',
+                  }}
+                >
+                  NO ACTIVE SESSION
+                </div>
+                <div style={{ fontFamily: 'var(--font-hud)', letterSpacing: '1px' }}>
+                  Create a new SSH session to get started
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-secondary)', opacity: 0.7 }}>
+                  Click the + button in the Sessions panel
+                </div>
+              </motion.div>
             )}
           </div>
 
@@ -174,7 +546,16 @@ function App() {
               overflow: 'hidden',
               backgroundColor: 'var(--bg-secondary)',
               padding: '12px',
+              position: 'relative'
             }}>
+              <ResizeHandle
+                direction="vertical"
+                onResize={(delta) => {
+                  const newHeight = Math.max(100, Math.min(500, bottomPanelHeight - delta));
+                  setBottomPanelHeight(newHeight);
+                }}
+                style={{ top: '-2px' }}
+              />
               <h3 style={{ margin: '0 0 8px 0', fontSize: '14px', fontWeight: 600 }}>
                 Command History
               </h3>
@@ -190,83 +571,118 @@ function App() {
           <div style={{
             width: `${rightSidebarWidth}px`,
             borderLeft: '1px solid var(--border-color)',
-            overflow: 'hidden'
+            overflow: 'hidden',
+            position: 'relative'
           }}>
+            <ResizeHandle
+              direction="horizontal"
+              onResize={(delta) => {
+                const newWidth = Math.max(250, Math.min(600, rightSidebarWidth - delta));
+                setRightSidebarWidth(newWidth);
+              }}
+              style={{ left: '-2px' }}
+            />
             <AIAssistant />
           </div>
         )}
       </div>
 
       {/* Keyboard Shortcuts Modal */}
-      {showShortcuts && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-          }}
-          onClick={() => setShowShortcuts(false)}
-        >
-          <div
+      <AnimatePresence>
+        {showShortcuts && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
             style={{
-              backgroundColor: 'var(--bg-secondary)',
-              border: '1px solid var(--border-color)',
-              borderRadius: '8px',
-              padding: '24px',
-              maxWidth: '500px',
-              width: '90%',
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: 'rgba(3, 9, 22, 0.7)',
+              backdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 1000,
             }}
-            onClick={(e) => e.stopPropagation()}
+            onClick={() => setShowShortcuts(false)}
           >
-            <h2 style={{ margin: '0 0 16px 0', fontSize: '18px', fontWeight: 600 }}>
-              Keyboard Shortcuts
-            </h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {Object.values(DEFAULT_KEY_BINDINGS).map((binding, index) => (
-                <div
-                  key={index}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '8px',
-                    backgroundColor: 'var(--bg-tertiary)',
-                    borderRadius: '4px',
-                  }}
-                >
-                  <span style={{ fontSize: '13px' }}>{binding.description}</span>
-                  <kbd
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.92, y: 20 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+              className="hud-corners"
+              style={{
+                backgroundColor: 'var(--bg-secondary)',
+                border: '1px solid var(--accent-color)',
+                boxShadow: '0 0 30px var(--glow-accent)',
+                borderRadius: '10px',
+                padding: '24px',
+                maxWidth: '500px',
+                width: '90%',
+                position: 'relative',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2
+                className="gradient-text"
+                style={{
+                  margin: '0 0 16px 0',
+                  fontSize: '18px',
+                  fontWeight: 700,
+                  fontFamily: 'var(--font-display)',
+                  letterSpacing: '1px',
+                }}
+              >
+                KEYBOARD SHORTCUTS
+              </h2>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {Object.values(DEFAULT_KEY_BINDINGS).map((binding, index) => (
+                  <motion.div
+                    key={index}
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: index * 0.04, duration: 0.25 }}
                     style={{
-                      padding: '4px 8px',
-                      backgroundColor: 'var(--bg-primary)',
-                      border: '1px solid var(--border-color)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '8px',
+                      backgroundColor: 'var(--bg-tertiary)',
                       borderRadius: '4px',
-                      fontSize: '12px',
-                      fontFamily: 'monospace',
+                      border: '1px solid var(--border-color)',
                     }}
                   >
-                    {('ctrlKey' in binding && binding.ctrlKey) ? 'Ctrl+' : ''}
-                    {('metaKey' in binding && binding.metaKey) ? 'Cmd+' : ''}
-                    {('shiftKey' in binding && binding.shiftKey) ? 'Shift+' : ''}
-                    {('altKey' in binding && binding.altKey) ? 'Alt+' : ''}
-                    {binding.key.toUpperCase()}
-                  </kbd>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+                    <span style={{ fontSize: '13px' }}>{binding.description}</span>
+                    <kbd
+                      style={{
+                        padding: '4px 8px',
+                        backgroundColor: 'var(--bg-primary)',
+                        border: '1px solid var(--accent-color)',
+                        borderRadius: '4px',
+                        fontSize: '12px',
+                        fontFamily: 'var(--font-mono)',
+                        color: 'var(--accent-color)',
+                      }}
+                    >
+                      {('ctrlKey' in binding && binding.ctrlKey) ? 'Ctrl+' : ''}
+                      {('metaKey' in binding && binding.metaKey) ? 'Cmd+' : ''}
+                      {('shiftKey' in binding && binding.shiftKey) ? 'Shift+' : ''}
+                      {('altKey' in binding && binding.altKey) ? 'Alt+' : ''}
+                      {binding.key.toUpperCase()}
+                    </kbd>
+                  </motion.div>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* Live2D Widget */}
-      <Live2DWidget />
     </div>
   );
 }
@@ -280,56 +696,49 @@ interface ActivityButtonProps {
 
 const ActivityButton: React.FC<ActivityButtonProps> = ({ icon, active, onClick, tooltip }) => {
   return (
-    <button
+    <motion.button
       onClick={onClick}
       title={tooltip}
+      initial={{ opacity: 0, x: -12 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+      whileHover={{ x: active ? 0 : 4 }}
+      whileTap={{ scale: 0.9 }}
       style={{
         width: '40px',
         height: '40px',
         margin: '0 auto',
         background: active
-          ? 'linear-gradient(135deg, rgba(88, 166, 255, 0.3), rgba(168, 85, 247, 0.3))'
+          ? 'linear-gradient(135deg, rgba(0, 240, 255, 0.3), rgba(168, 85, 247, 0.3))'
           : 'transparent',
-        border: active ? '1px solid rgba(88, 166, 255, 0.4)' : '1px solid transparent',
+        border: active ? '1px solid rgba(0, 240, 255, 0.5)' : '1px solid transparent',
         borderRadius: '8px',
         cursor: 'pointer',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        color: active ? '#58a6ff' : 'var(--text-secondary)',
-        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+        color: active ? 'var(--accent-color)' : 'var(--text-secondary)',
+        transition: 'background 0.3s var(--ease-hud), border-color 0.3s var(--ease-hud), color 0.3s var(--ease-hud)',
         position: 'relative',
-        boxShadow: active ? '0 0 15px rgba(88, 166, 255, 0.3)' : 'none',
+        boxShadow: active ? '0 0 15px var(--glow-accent)' : 'none',
       }}
       onMouseEnter={(e) => {
         if (!active) {
-          e.currentTarget.style.background = 'rgba(88, 166, 255, 0.1)';
-          e.currentTarget.style.borderColor = 'rgba(88, 166, 255, 0.2)';
-          e.currentTarget.style.transform = 'translateX(4px)';
+          e.currentTarget.style.background = 'var(--hover-bg)';
+          e.currentTarget.style.borderColor = 'rgba(0, 240, 255, 0.25)';
+          e.currentTarget.style.color = 'var(--accent-color)';
         }
       }}
       onMouseLeave={(e) => {
         if (!active) {
           e.currentTarget.style.background = 'transparent';
           e.currentTarget.style.borderColor = 'transparent';
-          e.currentTarget.style.transform = 'translateX(0)';
+          e.currentTarget.style.color = 'var(--text-secondary)';
         }
       }}
     >
       <Icon name={icon} size={20} />
-      {active && (
-        <div style={{
-          position: 'absolute',
-          left: '-2px',
-          top: '50%',
-          transform: 'translateY(-50%)',
-          width: '3px',
-          height: '60%',
-          background: 'linear-gradient(180deg, #58a6ff, #a855f7)',
-          borderRadius: '0 2px 2px 0',
-        }} />
-      )}
-    </button>
+    </motion.button>
   );
 };
 

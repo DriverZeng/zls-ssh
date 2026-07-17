@@ -21,8 +21,11 @@ pub fn run() {
             ssh_disconnect,
             terminal_write,
             terminal_resize,
+            terminal_ready,
             list_sessions,
             get_session_info,
+            list_remote_files,
+            read_remote_file,
             get_system_metrics_cmd,
             get_top_processes_cmd,
         ])

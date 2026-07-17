@@ -28,7 +28,7 @@ pub fn get_system_metrics() -> SystemMetrics {
     let mut sys = System::new_all();
     sys.refresh_all();
 
-    let cpu_usage = sys.global_cpu_usage();
+    let cpu_usage = sys.global_cpu_info().cpu_usage();
     let memory_total = sys.total_memory();
     let memory_used = sys.used_memory();
     let memory_percent = (memory_used as f32 / memory_total as f32) * 100.0;
@@ -64,7 +64,7 @@ pub fn get_system_metrics() -> SystemMetrics {
         disk_percent,
         network_rx,
         network_tx,
-        uptime: System::uptime().unwrap_or(0),
+        uptime: System::uptime(),
         process_count: sys.processes().len(),
     }
 }
@@ -78,7 +78,7 @@ pub fn get_top_processes(limit: usize) -> Vec<ProcessInfo> {
         .iter()
         .map(|(pid, process)| ProcessInfo {
             pid: pid.as_u32(),
-            name: process.name().to_string_lossy().to_string(),
+            name: process.name().to_string(),
             cpu_usage: process.cpu_usage(),
             memory: process.memory(),
         })

@@ -5,7 +5,8 @@ import { useSessionStore } from '../../stores/sessionStore';
 import { terminalWrite } from '../../utils/ssh';
 
 export const BatchExecution: React.FC = () => {
-  const { sessions } = useSessionStore();
+  const tabs = useSessionStore((state) => state.tabs);
+  const sessions = tabs.map((tab) => tab.info);
   const [command, setCommand] = useState('');
   const [selectedSessions, setSelectedSessions] = useState<Set<string>>(new Set());
   const [executing, setExecuting] = useState(false);

@@ -4,10 +4,20 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Tauri + React + Typescript</title>
+    <title>DriverZeng-Tmux</title>
+    <style>
+      /* Paint the dark background before CSS/React load to avoid a white
+         flash and component flicker on startup. The `dark` class on <body>
+         defines the --bg-* vars from the first paint. */
+      html, body, #root {
+        margin: 0;
+        height: 100%;
+        background-color: #030916;
+      }
+    </style>
   </head>
 
-  <body>
+  <body class="dark">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

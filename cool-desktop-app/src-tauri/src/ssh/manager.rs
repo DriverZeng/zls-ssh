@@ -4,7 +4,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::session::SshSession;
-use super::types::{SessionInfo, SshConfig, TerminalSize};
+use super::types::{SessionInfo, SshConfig, TerminalSize, RemoteFileItem};
 
 pub struct SshManager {
     sessions: Arc<RwLock<HashMap<String, Arc<RwLock<SshSession>>>>>,
@@ -20,11 +20,12 @@ impl SshManager {
     pub async fn create_session(
         &self,
         config: SshConfig,
+        app_handle: tauri::AppHandle,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let session_id = Uuid::new_v4().to_string();
         let mut session = SshSession::new(session_id.clone(), config);
 
-        session.connect().await?;
+        session.connect(app_handle).await?;
 
         self.sessions
             .write().await
@@ -62,6 +63,21 @@ impl SshManager {
 
         let session = session_arc.read().await;
         session.resize(size).await?;
+        Ok(())
+    }
+
+    pub async fn mark_ready(
+        &self,
+        session_id: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.mark_ready().await?;
         Ok(())
     }
 
@@ -110,6 +126,36 @@ impl SshManager {
         } else {
             None
         }
+    }
+
+    pub async fn list_files(
+        &self,
+        session_id: &str,
+        path: &str,
+    ) -> Result<Vec<RemoteFileItem>, Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.list_files(path).await
+    }
+
+    pub async fn read_file(
+        &self,
+        session_id: &str,
+        path: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.read_file(path).await
     }
 }
 

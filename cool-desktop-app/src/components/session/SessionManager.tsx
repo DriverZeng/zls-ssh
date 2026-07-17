@@ -1,562 +1,568 @@
 import React, { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { SessionDialog } from './SessionDialog';
 import { Icon } from '../common/Icon';
-import { Button } from '../common/Button';
 import { useSessionStore } from '../../stores/sessionStore';
 import { sshConnect, type SshConfig } from '../../utils/ssh';
 
-interface SavedConfig {
+interface SavedSession {
+  id: string;
   name: string;
-  host: string;
-  port: number;
-  username: string;
-  authType: 'password' | 'publickey';
-  privateKeyPath?: string;
+  config: SshConfig;
+  folder?: string;
+}
+
+interface Folder {
+  id: string;
+  name: string;
+  sessions: SavedSession[];
 }
 
 export const SessionManager: React.FC = () => {
-  const { sessions, addSession, setActiveSession } = useSessionStore();
-  const [showForm, setShowForm] = useState(false);
-  const [authType, setAuthType] = useState<'password' | 'publickey'>('password');
-  const [formData, setFormData] = useState({
-    name: '',
-    host: '',
-    port: 22,
-    username: '',
-    password: '',
-    privateKeyPath: '',
-    passphrase: '',
-  });
+  const { addSession, setActiveSession } = useSessionStore();
+  const [showDialog, setShowDialog] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [savedConfigs, setSavedConfigs] = useState<SavedConfig[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(['default']));
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
+  const [editingFolderName, setEditingFolderName] = useState('');
+  const [selectedFolder, setSelectedFolder] = useState<string>('default');
+  // Folder pending deletion confirmation. Native confirm() is disabled in the
+  // Tauri webview, so we use an inline two-step confirm instead.
+  const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<string | null>(null);
 
-  // Load saved configs from localStorage
+  // Load saved sessions from localStorage
   useEffect(() => {
-    const saved = localStorage.getItem('ssh_configs');
+    const saved = localStorage.getItem('ssh_sessions');
     if (saved) {
       try {
-        setSavedConfigs(JSON.parse(saved));
+        setFolders(JSON.parse(saved));
       } catch (e) {
-        console.error('Failed to load saved configs:', e);
+        console.error('Failed to load saved sessions:', e);
       }
+    } else {
+      // Initialize with default folder
+      setFolders([{ id: 'default', name: 'My Sessions', sessions: [] }]);
     }
   }, []);
 
-  const saveConfig = () => {
-    const config: SavedConfig = {
-      name: formData.name || `${formData.username}@${formData.host}`,
-      host: formData.host,
-      port: formData.port,
-      username: formData.username,
-      authType,
-      privateKeyPath: formData.privateKeyPath,
-    };
-
-    const newConfigs = [...savedConfigs, config];
-    setSavedConfigs(newConfigs);
-    localStorage.setItem('ssh_configs', JSON.stringify(newConfigs));
+  const saveToStorage = (newFolders: Folder[]) => {
+    setFolders(newFolders);
+    localStorage.setItem('ssh_sessions', JSON.stringify(newFolders));
   };
 
-  const loadConfig = (config: SavedConfig) => {
-    setFormData({
-      name: config.name,
-      host: config.host,
-      port: config.port,
-      username: config.username,
-      password: '',
-      privateKeyPath: config.privateKeyPath || '',
-      passphrase: '',
-    });
-    setAuthType(config.authType);
-    setShowForm(true);
-  };
-
-  const deleteConfig = (index: number) => {
-    const newConfigs = savedConfigs.filter((_, i) => i !== index);
-    setSavedConfigs(newConfigs);
-    localStorage.setItem('ssh_configs', JSON.stringify(newConfigs));
-  };
-
-  const handleConnect = async () => {
+  const handleSaveSession = async (config: SshConfig, saveName?: string) => {
     setConnecting(true);
     setError(null);
 
-    const config: SshConfig = {
-      host: formData.host,
-      port: formData.port,
-      username: formData.username,
-      auth:
-        authType === 'password'
-          ? {
-              type: 'Password',
-              password: formData.password,
-            }
-          : {
-              type: 'PublicKey',
-              private_key_path: formData.privateKeyPath,
-              passphrase: formData.passphrase || undefined,
-            },
-    };
-
     try {
       const sessionId = await sshConnect(config);
-      addSession({
-        session_id: sessionId,
-        host: formData.host,
-        port: formData.port,
-        username: formData.username,
-        connected: true,
-      });
+      addSession(sessionId, `${config.username}@${config.host}`);
       setActiveSession(sessionId);
-      setShowForm(false);
+
+      // Save to folder if name provided
+      if (saveName) {
+        const newSession: SavedSession = {
+          id: Date.now().toString(),
+          name: saveName,
+          config,
+          folder: selectedFolder,
+        };
+
+        const newFolders = folders.map((folder) => {
+          if (folder.id === selectedFolder) {
+            return { ...folder, sessions: [...folder.sessions, newSession] };
+          }
+          return folder;
+        });
+        saveToStorage(newFolders);
+      }
+
+      setShowDialog(false);
     } catch (err) {
-      setError(`Connection failed: ${err}`);
+      setError(`Failed to connect: ${err}`);
+      console.error('Connection error:', err);
     } finally {
       setConnecting(false);
     }
   };
 
-  const inputStyle: React.CSSProperties = {
-    padding: '8px 12px',
-    background: 'rgba(88, 166, 255, 0.05)',
-    border: '1px solid rgba(88, 166, 255, 0.2)',
-    color: 'var(--text-primary)',
-    borderRadius: '6px',
-    fontSize: '13px',
-    outline: 'none',
-    transition: 'all 0.2s',
+  const handleConnectSaved = async (session: SavedSession) => {
+    // Prevent multiple simultaneous connections
+    if (connecting) {
+      console.log('Already connecting, ignoring click');
+      return;
+    }
+
+    setConnecting(true);
+    setError(null);
+
+    try {
+      console.log('Connecting to:', session.name);
+      const sessionId = await sshConnect(session.config);
+      addSession(sessionId, session.name);
+      setActiveSession(sessionId);
+      console.log('Connected successfully:', sessionId);
+    } catch (err) {
+      setError(`Failed to connect: ${err}`);
+      console.error('Connection error:', err);
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const handleDeleteSession = (folderId: string, sessionId: string) => {
+    const newFolders = folders.map((folder) => {
+      if (folder.id === folderId) {
+        return {
+          ...folder,
+          sessions: folder.sessions.filter((s) => s.id !== sessionId),
+        };
+      }
+      return folder;
+    });
+    saveToStorage(newFolders);
+  };
+
+  const toggleFolder = (folderId: string) => {
+    const newExpanded = new Set(expandedFolders);
+    if (newExpanded.has(folderId)) {
+      newExpanded.delete(folderId);
+    } else {
+      newExpanded.add(folderId);
+    }
+    setExpandedFolders(newExpanded);
+  };
+
+  const handleCreateFolder = () => {
+    const newFolder: Folder = {
+      id: Date.now().toString(),
+      name: 'New Folder',
+      sessions: [],
+    };
+    const newFolders = [...folders, newFolder];
+    saveToStorage(newFolders);
+    setExpandedFolders(new Set([...expandedFolders, newFolder.id]));
+    setEditingFolderId(newFolder.id);
+    setEditingFolderName('New Folder');
+  };
+
+  const handleRenameFolder = (folderId: string, newName: string) => {
+    if (!newName.trim()) return;
+    const newFolders = folders.map((folder) => {
+      if (folder.id === folderId) {
+        return { ...folder, name: newName.trim() };
+      }
+      return folder;
+    });
+    saveToStorage(newFolders);
+    setEditingFolderId(null);
+  };
+
+  const handleDeleteFolder = (folderId: string) => {
+    if (folderId === 'default') return; // Don't delete default folder
+    const newFolders = folders.filter((f) => f.id !== folderId);
+    saveToStorage(newFolders);
+    setConfirmDeleteFolder(null);
+  };
+
+  const startEditingFolder = (folderId: string, currentName: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditingFolderId(folderId);
+    setEditingFolderName(currentName);
   };
 
   return (
     <div
       style={{
-        width: '100%',
         height: '100%',
-        background: 'linear-gradient(180deg, rgba(88, 166, 255, 0.02) 0%, rgba(168, 85, 247, 0.02) 100%)',
         display: 'flex',
         flexDirection: 'column',
+        background: 'var(--bg-secondary)',
+        borderRight: '1px solid var(--border-color)',
       }}
     >
       {/* Header */}
       <div
         style={{
           padding: '16px',
-          background: 'rgba(88, 166, 255, 0.05)',
-          backdropFilter: 'blur(10px)',
-          borderBottom: '1px solid rgba(88, 166, 255, 0.15)',
+          borderBottom: '1px solid var(--border-color)',
           display: 'flex',
-          justifyContent: 'space-between',
           alignItems: 'center',
+          justifyContent: 'space-between',
         }}
       >
-        <h3 style={{
-          margin: 0,
-          fontSize: '15px',
-          fontWeight: 700,
-          background: 'linear-gradient(135deg, #58a6ff 0%, #a855f7 100%)',
-          WebkitBackgroundClip: 'text',
-          WebkitTextFillColor: 'transparent',
-        }}>
-          SSH Sessions
-        </h3>
-        <Button
-          variant="primary"
-          onClick={() => setShowForm(!showForm)}
-        >
-          <Icon name="VscAdd" size={16} />
-        </Button>
-      </div>
-
-      {/* Connection Form */}
-      {showForm && (
-        <div
+        <h3
           style={{
-            padding: '16px',
-            background: 'rgba(88, 166, 255, 0.03)',
-            borderBottom: '1px solid rgba(88, 166, 255, 0.15)',
+            margin: 0,
+            fontSize: '13px',
+            fontWeight: 700,
+            fontFamily: 'var(--font-display)',
+            letterSpacing: '1.5px',
+            color: 'var(--text-primary)',
           }}
         >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <input
-              type="text"
-              placeholder="Connection Name (optional)"
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              style={inputStyle}
-              onFocus={(e) => {
-                e.currentTarget.style.borderColor = '#58a6ff';
-                e.currentTarget.style.boxShadow = '0 0 0 2px rgba(88, 166, 255, 0.1)';
-              }}
-              onBlur={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(88, 166, 255, 0.2)';
-                e.currentTarget.style.boxShadow = 'none';
-              }}
-            />
-
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '10px' }}>
-              <input
-                type="text"
-                placeholder="Host *"
-                value={formData.host}
-                onChange={(e) => setFormData({ ...formData, host: e.target.value })}
-                style={inputStyle}
-                onFocus={(e) => {
-                  e.currentTarget.style.borderColor = '#58a6ff';
-                  e.currentTarget.style.boxShadow = '0 0 0 2px rgba(88, 166, 255, 0.1)';
-                }}
-                onBlur={(e) => {
-                  e.currentTarget.style.borderColor = 'rgba(88, 166, 255, 0.2)';
-                  e.currentTarget.style.boxShadow = 'none';
-                }}
-              />
-              <input
-                type="number"
-                placeholder="Port"
-                value={formData.port}
-                onChange={(e) =>
-                  setFormData({ ...formData, port: parseInt(e.target.value) || 22 })
-                }
-                style={inputStyle}
-                onFocus={(e) => {
-                  e.currentTarget.style.borderColor = '#58a6ff';
-                  e.currentTarget.style.boxShadow = '0 0 0 2px rgba(88, 166, 255, 0.1)';
-                }}
-                onBlur={(e) => {
-                  e.currentTarget.style.borderColor = 'rgba(88, 166, 255, 0.2)';
-                  e.currentTarget.style.boxShadow = 'none';
-                }}
-              />
-            </div>
-
-            <input
-              type="text"
-              placeholder="Username *"
-              value={formData.username}
-              onChange={(e) =>
-                setFormData({ ...formData, username: e.target.value })
+          SSH SESSIONS
+        </h3>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <motion.button
+            onClick={handleCreateFolder}
+            disabled={connecting}
+            whileHover={{ y: connecting ? 0 : -1 }}
+            whileTap={{ scale: 0.92 }}
+            style={{
+              background: 'var(--bg-tertiary)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border-color)',
+              borderRadius: '8px',
+              width: '36px',
+              height: '36px',
+              cursor: connecting ? 'not-allowed' : 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transition: 'all 0.2s',
+              opacity: connecting ? 0.5 : 1,
+            }}
+            onMouseEnter={(e) => {
+              if (!connecting) {
+                e.currentTarget.style.boxShadow = '0 0 12px var(--glow-accent)';
+                e.currentTarget.style.borderColor = 'var(--accent-color)';
               }
-              style={inputStyle}
-              onFocus={(e) => {
-                e.currentTarget.style.borderColor = '#58a6ff';
-                e.currentTarget.style.boxShadow = '0 0 0 2px rgba(88, 166, 255, 0.1)';
-              }}
-              onBlur={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(88, 166, 255, 0.2)';
-                e.currentTarget.style.boxShadow = 'none';
-              }}
-            />
-
-            {/* Auth Type Selector */}
-            <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-              <button
-                onClick={() => setAuthType('password')}
-                style={{
-                  flex: 1,
-                  padding: '8px',
-                  background: authType === 'password'
-                    ? 'linear-gradient(135deg, rgba(88, 166, 255, 0.3), rgba(168, 85, 247, 0.3))'
-                    : 'rgba(88, 166, 255, 0.05)',
-                  border: `1px solid ${authType === 'password' ? '#58a6ff' : 'rgba(88, 166, 255, 0.2)'}`,
-                  borderRadius: '6px',
-                  color: 'var(--text-primary)',
-                  fontSize: '12px',
-                  cursor: 'pointer',
-                  fontWeight: authType === 'password' ? 600 : 400,
-                  transition: 'all 0.2s',
-                }}
-              >
-                🔑 Password
-              </button>
-              <button
-                onClick={() => setAuthType('publickey')}
-                style={{
-                  flex: 1,
-                  padding: '8px',
-                  background: authType === 'publickey'
-                    ? 'linear-gradient(135deg, rgba(88, 166, 255, 0.3), rgba(168, 85, 247, 0.3))'
-                    : 'rgba(88, 166, 255, 0.05)',
-                  border: `1px solid ${authType === 'publickey' ? '#58a6ff' : 'rgba(88, 166, 255, 0.2)'}`,
-                  borderRadius: '6px',
-                  color: 'var(--text-primary)',
-                  fontSize: '12px',
-                  cursor: 'pointer',
-                  fontWeight: authType === 'publickey' ? 600 : 400,
-                  transition: 'all 0.2s',
-                }}
-              >
-                🔐 Public Key
-              </button>
-            </div>
-
-            {/* Auth Fields */}
-            {authType === 'password' ? (
-              <input
-                type="password"
-                placeholder="Password *"
-                value={formData.password}
-                onChange={(e) =>
-                  setFormData({ ...formData, password: e.target.value })
-                }
-                style={inputStyle}
-                onFocus={(e) => {
-                  e.currentTarget.style.borderColor = '#58a6ff';
-                  e.currentTarget.style.boxShadow = '0 0 0 2px rgba(88, 166, 255, 0.1)';
-                }}
-                onBlur={(e) => {
-                  e.currentTarget.style.borderColor = 'rgba(88, 166, 255, 0.2)';
-                  e.currentTarget.style.boxShadow = 'none';
-                }}
-              />
-            ) : (
-              <>
-                <input
-                  type="text"
-                  placeholder="Private Key Path (e.g., ~/.ssh/id_rsa) *"
-                  value={formData.privateKeyPath}
-                  onChange={(e) =>
-                    setFormData({ ...formData, privateKeyPath: e.target.value })
-                  }
-                  style={inputStyle}
-                  onFocus={(e) => {
-                    e.currentTarget.style.borderColor = '#58a6ff';
-                    e.currentTarget.style.boxShadow = '0 0 0 2px rgba(88, 166, 255, 0.1)';
-                  }}
-                  onBlur={(e) => {
-                    e.currentTarget.style.borderColor = 'rgba(88, 166, 255, 0.2)';
-                    e.currentTarget.style.boxShadow = 'none';
-                  }}
-                />
-                <input
-                  type="password"
-                  placeholder="Passphrase (if encrypted)"
-                  value={formData.passphrase}
-                  onChange={(e) =>
-                    setFormData({ ...formData, passphrase: e.target.value })
-                  }
-                  style={inputStyle}
-                  onFocus={(e) => {
-                    e.currentTarget.style.borderColor = '#58a6ff';
-                    e.currentTarget.style.boxShadow = '0 0 0 2px rgba(88, 166, 255, 0.1)';
-                  }}
-                  onBlur={(e) => {
-                    e.currentTarget.style.borderColor = 'rgba(88, 166, 255, 0.2)';
-                    e.currentTarget.style.boxShadow = 'none';
-                  }}
-                />
-              </>
-            )}
-
-            {error && (
-              <div
-                style={{
-                  padding: '10px 12px',
-                  background: 'rgba(255, 68, 68, 0.1)',
-                  border: '1px solid rgba(255, 68, 68, 0.3)',
-                  color: '#ff6b6b',
-                  borderRadius: '6px',
-                  fontSize: '12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                }}
-              >
-                <Icon name="VscError" size={14} />
-                {error}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-              <div style={{ flex: 1 }}>
-                <Button
-                  variant="primary"
-                  onClick={handleConnect}
-                  disabled={
-                    connecting ||
-                    !formData.host ||
-                    !formData.username ||
-                    (authType === 'password' ? !formData.password : !formData.privateKeyPath)
-                  }
-                >
-                  {connecting ? (
-                    <>
-                      <Icon name="VscLoading" size={14} className="animate-spin" />
-                      Connecting...
-                    </>
-                  ) : (
-                    <>
-                      <Icon name="VscDebugStart" size={14} />
-                      Connect
-                    </>
-                  )}
-                </Button>
-              </div>
-              <Button
-                variant="secondary"
-                onClick={saveConfig}
-                disabled={!formData.host || !formData.username}
-              >
-                <Icon name="VscSave" size={14} />
-              </Button>
-            </div>
-          </div>
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.boxShadow = 'none';
+              e.currentTarget.style.borderColor = 'var(--border-color)';
+            }}
+            title="New Folder"
+          >
+            <Icon name="VscNewFolder" size={16} />
+          </motion.button>
+          <motion.button
+            onClick={() => setShowDialog(true)}
+            disabled={connecting}
+            whileHover={{ y: connecting ? 0 : -1 }}
+            whileTap={{ scale: 0.92 }}
+            style={{
+              background: 'var(--bg-tertiary)',
+              color: 'var(--accent-color)',
+              border: '1px solid var(--accent-color)',
+              borderRadius: '8px',
+              width: '36px',
+              height: '36px',
+              cursor: connecting ? 'not-allowed' : 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transition: 'all 0.2s',
+              opacity: connecting ? 0.5 : 1,
+            }}
+            onMouseEnter={(e) => {
+              if (!connecting) {
+                e.currentTarget.style.background = 'var(--hover-bg)';
+                e.currentTarget.style.boxShadow = '0 0 10px var(--glow-accent)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'var(--bg-tertiary)';
+              e.currentTarget.style.boxShadow = 'none';
+            }}
+            title="New SSH Connection"
+          >
+            <Icon name="VscAdd" size={18} />
+          </motion.button>
         </div>
+      </div>
+
+      {/* Error Message */}
+      {error && (
+        <motion.div
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: 'auto' }}
+          style={{
+            padding: '12px 16px',
+            background: 'linear-gradient(90deg, var(--neon-pink), #cc0033)',
+            color: 'white',
+            fontSize: '12px',
+            fontFamily: 'var(--font-mono)',
+          }}
+        >
+          {error}
+        </motion.div>
       )}
 
-      {/* Saved Configs */}
-      {savedConfigs.length > 0 && (
-        <div style={{ padding: '12px', borderBottom: '1px solid rgba(88, 166, 255, 0.1)' }}>
-          <div style={{
-            fontSize: '11px',
-            fontWeight: 600,
-            color: 'var(--text-secondary)',
-            marginBottom: '8px',
-            textTransform: 'uppercase',
-            letterSpacing: '0.5px',
-          }}>
-            Saved Connections
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {savedConfigs.map((config, index) => (
-              <div
-                key={index}
+      {/* Saved Sessions List */}
+      <div
+        style={{
+          flex: 1,
+          overflowY: 'auto',
+          padding: '8px',
+        }}
+      >
+        {folders.map((folder) => (
+          <div key={folder.id} style={{ marginBottom: '8px' }}>
+            {/* Folder Header */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                padding: '8px 12px',
+                borderRadius: '6px',
+                backgroundColor: 'var(--bg-tertiary)',
+                marginBottom: '4px',
+                transition: 'background-color 0.2s',
+              }}
+            >
+              <span
+                onClick={() => toggleFolder(folder.id)}
+                style={{ marginRight: '8px', fontSize: '12px', cursor: 'pointer' }}
+              >
+                {expandedFolders.has(folder.id) ? '▼' : '▶'}
+              </span>
+
+              {editingFolderId === folder.id ? (
+                <input
+                  type="text"
+                  value={editingFolderName}
+                  onChange={(e) => setEditingFolderName(e.target.value)}
+                  onBlur={() => handleRenameFolder(folder.id, editingFolderName)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      handleRenameFolder(folder.id, editingFolderName);
+                    } else if (e.key === 'Escape') {
+                      setEditingFolderId(null);
+                    }
+                  }}
+                  autoFocus
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  style={{
+                    flex: 1,
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    padding: '2px 6px',
+                    backgroundColor: 'var(--bg-primary)',
+                    border: '1px solid var(--accent-color)',
+                    borderRadius: '4px',
+                    color: 'var(--text-primary)',
+                    outline: 'none',
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                />
+              ) : (
+                <span
+                  onClick={() => toggleFolder(folder.id)}
+                  style={{
+                    flex: 1,
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    color: 'var(--text-primary)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                  onDoubleClick={(e) => startEditingFolder(folder.id, folder.name, e)}
+                >
+                  <Icon name="VscFolder" size={13} />
+                  {folder.name}
+                </span>
+              )}
+
+              <span
                 style={{
-                  padding: '10px 12px',
-                  background: 'rgba(88, 166, 255, 0.05)',
-                  border: '1px solid rgba(88, 166, 255, 0.15)',
-                  borderRadius: '6px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  transition: 'all 0.2s',
-                  cursor: 'pointer',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = 'rgba(88, 166, 255, 0.1)';
-                  e.currentTarget.style.borderColor = '#58a6ff';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'rgba(88, 166, 255, 0.05)';
-                  e.currentTarget.style.borderColor = 'rgba(88, 166, 255, 0.15)';
+                  marginLeft: '8px',
+                  fontSize: '11px',
+                  color: 'var(--text-secondary)',
                 }}
               >
-                <div onClick={() => loadConfig(config)} style={{ flex: 1 }}>
-                  <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    {config.name}
-                  </div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                    {config.authType === 'password' ? '🔑' : '🔐'} {config.username}@{config.host}:{config.port}
-                  </div>
-                </div>
+                {folder.sessions.length}
+              </span>
+
+              {folder.id !== 'default' && (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    deleteConfig(index);
+                    if (confirmDeleteFolder === folder.id) {
+                      handleDeleteFolder(folder.id);
+                    } else {
+                      setConfirmDeleteFolder(folder.id);
+                    }
                   }}
                   style={{
-                    background: 'none',
+                    background: confirmDeleteFolder === folder.id ? '#ff4444' : 'none',
                     border: 'none',
-                    color: '#ff6b6b',
+                    color: confirmDeleteFolder === folder.id ? 'white' : 'var(--text-secondary)',
                     cursor: 'pointer',
-                    padding: '4px',
-                    display: 'flex',
-                    alignItems: 'center',
+                    fontSize: confirmDeleteFolder === folder.id ? '11px' : '14px',
+                    padding: '4px 8px',
+                    marginLeft: '4px',
+                    borderRadius: '4px',
+                    whiteSpace: 'nowrap',
+                    transition: 'all 0.2s',
                   }}
+                  onMouseLeave={(e) => {
+                    if (confirmDeleteFolder !== folder.id) {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.color = 'var(--text-secondary)';
+                    }
+                    // Reset armed state when the pointer leaves without confirming
+                    if (confirmDeleteFolder === folder.id) {
+                      setConfirmDeleteFolder(null);
+                    }
+                  }}
+                  onMouseEnter={(e) => {
+                    if (confirmDeleteFolder !== folder.id) {
+                      e.currentTarget.style.backgroundColor = '#ff4444';
+                      e.currentTarget.style.color = 'white';
+                    }
+                  }}
+                  title="Delete Folder"
                 >
-                  <Icon name="VscTrash" size={14} />
+                  {confirmDeleteFolder === folder.id ? '确认删除?' : '✕'}
                 </button>
+              )}
+            </div>
+
+            {/* Sessions in Folder */}
+            {expandedFolders.has(folder.id) && (
+              <div style={{ paddingLeft: '12px' }}>
+                {folder.sessions.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '16px',
+                      fontSize: '12px',
+                      color: 'var(--text-secondary)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    No saved sessions
+                  </div>
+                ) : (
+                  folder.sessions.map((session, idx) => (
+                    <motion.div
+                      key={session.id}
+                      initial={{ opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ delay: idx * 0.04, duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+                      whileHover={{ x: 3 }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '10px 12px',
+                        marginBottom: '6px',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--bg-tertiary)',
+                        border: '1px solid var(--border-color)',
+                        transition: 'border-color 0.2s, box-shadow 0.2s, background-color 0.2s',
+                        cursor: 'pointer',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.borderColor = 'var(--accent-color)';
+                        e.currentTarget.style.boxShadow = '0 0 14px var(--glow-accent)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.borderColor = 'var(--border-color)';
+                        e.currentTarget.style.boxShadow = 'none';
+                      }}
+                      onClick={() => handleConnectSaved(session)}
+                    >
+                      <span style={{ color: 'var(--accent-color)', display: 'flex' }}>
+                        <Icon name="VscServerProcess" size={16} />
+                      </span>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: '13px',
+                            fontWeight: 500,
+                            color: 'var(--text-primary)',
+                            marginBottom: '4px',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {session.name}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '11px',
+                            fontFamily: 'var(--font-hud)',
+                            color: 'var(--text-secondary)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {session.config.username}@{session.config.host}:{session.config.port}
+                        </div>
+                      </div>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteSession(folder.id, session.id);
+                        }}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: 'var(--text-secondary)',
+                          cursor: 'pointer',
+                          fontSize: '16px',
+                          padding: '4px 8px',
+                          borderRadius: '4px',
+                          transition: 'all 0.2s',
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.backgroundColor = 'var(--neon-pink)';
+                          e.currentTarget.style.color = 'white';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.backgroundColor = 'transparent';
+                          e.currentTarget.style.color = 'var(--text-secondary)';
+                        }}
+                        title="Delete"
+                      >
+                        ✕
+                      </button>
+                    </motion.div>
+                  ))
+                )}
               </div>
-            ))}
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Quick Connect Hint */}
+      {folders.every((f) => f.sessions.length === 0) && (
+        <div
+          style={{
+            padding: '20px',
+            textAlign: 'center',
+            color: 'var(--text-secondary)',
+            fontSize: '13px',
+            borderTop: '1px solid var(--border-color)',
+          }}
+        >
+          <div style={{ marginBottom: '8px' }}>💡 Quick Start</div>
+          <div style={{ fontSize: '12px', lineHeight: '1.6' }}>
+            Click the <strong>+</strong> button to create your first SSH connection
           </div>
         </div>
       )}
 
-      {/* Active Sessions */}
-      <div style={{ flex: 1, overflow: 'auto', padding: '12px' }}>
-        <div style={{
-          fontSize: '11px',
-          fontWeight: 600,
-          color: 'var(--text-secondary)',
-          marginBottom: '8px',
-          textTransform: 'uppercase',
-          letterSpacing: '0.5px',
-        }}>
-          Active Sessions
-        </div>
-        {sessions.length === 0 ? (
-          <div
-            style={{
-              padding: '20px',
-              textAlign: 'center',
-              color: 'var(--text-secondary)',
-              fontSize: '12px',
-            }}
-          >
-            <div style={{ opacity: 0.3, marginBottom: '8px' }}>
-              <Icon name="VscTerminal" size={32} />
-            </div>
-            <div>No active sessions</div>
-            <div style={{ fontSize: '11px', marginTop: '4px' }}>Click + to create a new connection</div>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {sessions.map((session) => (
-              <div
-                key={session.session_id}
-                onClick={() => setActiveSession(session.session_id)}
-                style={{
-                  padding: '12px',
-                  background: 'linear-gradient(135deg, rgba(88, 166, 255, 0.1), rgba(168, 85, 247, 0.1))',
-                  border: '1px solid rgba(88, 166, 255, 0.2)',
-                  borderRadius: '8px',
-                  cursor: 'pointer',
-                  fontSize: '13px',
-                  transition: 'all 0.2s',
-                  position: 'relative',
-                  overflow: 'hidden',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = 'translateX(4px)';
-                  e.currentTarget.style.boxShadow = '0 4px 12px rgba(88, 166, 255, 0.2)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.transform = 'translateX(0)';
-                  e.currentTarget.style.boxShadow = 'none';
-                }}
-              >
-                <div style={{ fontWeight: 600, marginBottom: '4px' }}>
-                  {session.username}@{session.host}
-                </div>
-                <div style={{
-                  color: 'var(--text-secondary)',
-                  fontSize: '11px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                }}>
-                  <span>Port {session.port}</span>
-                  <span style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    color: session.connected ? '#00ff9f' : '#ff6b6b',
-                  }}>
-                    <span style={{
-                      width: '6px',
-                      height: '6px',
-                      borderRadius: '50%',
-                      background: session.connected ? '#00ff9f' : '#ff6b6b',
-                      boxShadow: session.connected
-                        ? '0 0 8px #00ff9f'
-                        : '0 0 8px #ff6b6b',
-                    }} />
-                    {session.connected ? 'Connected' : 'Disconnected'}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      {/* Session Dialog */}
+      <SessionDialog
+        isOpen={showDialog}
+        onClose={() => setShowDialog(false)}
+        onSave={handleSaveSession}
+        folders={folders.map(f => ({ id: f.id, name: f.name }))}
+        selectedFolder={selectedFolder}
+        onFolderChange={setSelectedFolder}
+      />
     </div>
   );
 };

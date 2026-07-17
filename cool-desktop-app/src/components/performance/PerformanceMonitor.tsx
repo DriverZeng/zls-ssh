@@ -116,7 +116,6 @@ export const PerformanceMonitor: React.FC = () => {
         {/* CPU Usage */}
         <div style={{
           background: 'rgba(88, 166, 255, 0.05)',
-          backdropFilter: 'blur(10px)',
           border: '1px solid rgba(88, 166, 255, 0.2)',
           borderRadius: '12px',
           padding: '16px',
@@ -163,7 +162,6 @@ export const PerformanceMonitor: React.FC = () => {
         {/* Memory Usage */}
         <div style={{
           background: 'rgba(168, 85, 247, 0.05)',
-          backdropFilter: 'blur(10px)',
           border: '1px solid rgba(168, 85, 247, 0.2)',
           borderRadius: '12px',
           padding: '16px',
@@ -213,7 +211,6 @@ export const PerformanceMonitor: React.FC = () => {
         {/* Disk Usage */}
         <div style={{
           background: 'rgba(0, 217, 255, 0.05)',
-          backdropFilter: 'blur(10px)',
           border: '1px solid rgba(0, 217, 255, 0.2)',
           borderRadius: '12px',
           padding: '16px',
@@ -263,7 +260,6 @@ export const PerformanceMonitor: React.FC = () => {
         {/* Network */}
         <div style={{
           background: 'rgba(0, 255, 159, 0.05)',
-          backdropFilter: 'blur(10px)',
           border: '1px solid rgba(0, 255, 159, 0.2)',
           borderRadius: '12px',
           padding: '16px',
@@ -304,7 +300,6 @@ export const PerformanceMonitor: React.FC = () => {
       {/* Top Processes */}
       <div style={{
         background: 'rgba(88, 166, 255, 0.05)',
-        backdropFilter: 'blur(10px)',
         border: '1px solid rgba(88, 166, 255, 0.15)',
         borderRadius: '12px',
         padding: '16px',
