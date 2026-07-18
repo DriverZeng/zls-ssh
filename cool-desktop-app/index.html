@@ -14,10 +14,76 @@
         height: 100%;
         background-color: #030916;
       }
+
+      /* Pre-rendered splash screen to eliminate black screen on startup */
+      #splash {
+        position: fixed;
+        inset: 0;
+        background: linear-gradient(135deg, #0a0e27 0%, #1a1f3a 100%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        z-index: 9999;
+      }
+
+      #splash-logo {
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 32px;
+        font-weight: 900;
+        letter-spacing: 4px;
+        background: linear-gradient(90deg, #00f0ff, #a855f7);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
+        animation: scaleIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+      }
+
+      @keyframes scaleIn {
+        from { transform: scale(0.8); opacity: 0; }
+        to { transform: scale(1); opacity: 1; }
+      }
+
+      #splash-bar {
+        width: 220px;
+        height: 3px;
+        background: rgba(255, 255, 255, 0.1);
+        border-radius: 2px;
+        overflow: hidden;
+      }
+
+      #splash-progress {
+        height: 100%;
+        width: 0%;
+        background: linear-gradient(90deg, #00f0ff, #a855f7);
+        animation: progress 1.3s ease-in-out infinite;
+      }
+
+      @keyframes progress {
+        0% { width: 0%; }
+        100% { width: 100%; }
+      }
+
+      #splash-text {
+        font-family: 'Courier New', monospace;
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.5);
+        letter-spacing: 2px;
+      }
     </style>
   </head>
 
   <body class="dark">
+    <!-- Pre-rendered splash screen - removed by React after mount -->
+    <div id="splash">
+      <div id="splash-logo">ZLS · SSH</div>
+      <div id="splash-bar">
+        <div id="splash-progress"></div>
+      </div>
+      <div id="splash-text">INITIALIZING SECURE SHELL...</div>
+    </div>
+
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

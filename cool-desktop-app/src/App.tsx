@@ -43,7 +43,14 @@ function App() {
   const [booting, setBooting] = useState(true);
 
   useEffect(() => {
-    const t = setTimeout(() => setBooting(false), 800);
+    // Remove pre-rendered HTML splash screen
+    const splash = document.getElementById('splash');
+    if (splash) {
+      splash.remove();
+    }
+
+    // Show React boot animation for 1600ms
+    const t = setTimeout(() => setBooting(false), 1600);
     return () => clearTimeout(t);
   }, []);
 
