@@ -128,34 +128,27 @@ function App() {
       const newSessionId = await sshConnect(tab.info as any);
       const newDisplayName = `${tab.displayName} (Copy)`;
 
-      // Add the new session
+      // Add the new session to tabs list (without modifying layout)
       addSession(newSessionId, newDisplayName);
 
-      // Wait for state to update, then split
+      // Wait for state to update, then split to the right
       setTimeout(() => {
         const currentLayout = useSessionStore.getState().layout;
         if (!currentLayout) return;
 
         const layoutSessions = collectLayoutSessions(currentLayout);
 
-        // If the clicked session is in the layout, split from it
+        // If the clicked session is in the layout, split from it to the right
         if (layoutSessions.includes(sessionId)) {
           splitWithSession(sessionId, newSessionId, 'row', 'after');
         } else {
-          // If clicked session is not in layout, create a new split layout with both
-          const newLayout: any = {
-            id: `n${Date.now()}`,
-            type: 'split',
-            direction: 'row',
-            children: [
-              { id: `n${Date.now()}_1`, type: 'leaf', sessionId: sessionId },
-              { id: `n${Date.now()}_2`, type: 'leaf', sessionId: newSessionId }
-            ],
-            sizes: [0.5, 0.5]
-          };
-          useSessionStore.setState({ layout: newLayout, activeSessionId: newSessionId });
+          // If clicked session is not in layout, split the currently active pane
+          const activeId = useSessionStore.getState().activeSessionId;
+          if (activeId && layoutSessions.includes(activeId)) {
+            splitWithSession(activeId, newSessionId, 'row', 'after');
+          }
         }
-      }, 150);
+      }, 100);
     } catch (err) {
       console.error('Failed to duplicate session:', err);
     }

@@ -122,7 +122,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   addSession: (sessionId: string, displayName: string) =>
     set((state) => {
       if (state.tabs.some((tab) => tab.sessionId === sessionId)) {
-        return { activeSessionId: sessionId, layout: leaf(sessionId) };
+        return { activeSessionId: sessionId };
       }
 
       const newTab: SessionTab = {
@@ -134,9 +134,8 @@ export const useSessionStore = create<SessionState>((set) => ({
       return {
         tabs: [...state.tabs, newTab],
         activeSessionId: sessionId,
-        // Opening a session shows it full-screen; existing panes stay mounted
-        // as background tabs and can be dragged back into a split.
-        layout: leaf(sessionId),
+        // Keep existing layout; if no layout exists, create one for this session
+        layout: state.layout || leaf(sessionId),
       };
     }),
 
