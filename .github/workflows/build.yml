@@ -1,0 +1,85 @@
+name: Build Desktop App
+
+# 手动触发，或推送 v* 标签时触发
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            # universal 包，Intel 和 Apple Silicon 都能装
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            build_args: "--target universal-apple-darwin"
+          - platform: windows-latest
+            rust_targets: ""
+            build_args: ""
+
+    runs-on: ${{ matrix.platform }}
+    # 所有命令在 app 子目录里执行
+    defaults:
+      run:
+        working-directory: cool-desktop-app
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: cool-desktop-app/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: cool-desktop-app/src-tauri
+
+      - name: Install frontend deps
+        run: npm ci
+
+      - name: Build Tauri app
+        run: npm run tauri build -- ${{ matrix.build_args }}
+
+      # macOS: 找到 dmg 重命名为 zls-ssh.dmg
+      - name: Rename macOS artifact
+        if: matrix.platform == 'macos-latest'
+        run: |
+          dmg=$(find src-tauri/target -path '*/bundle/dmg/*.dmg' | head -n 1)
+          echo "found: $dmg"
+          cp "$dmg" zls-ssh.dmg
+
+      # Windows: 找到 NSIS 安装包重命名为 zls-ssh.exe
+      - name: Rename Windows artifact
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse -Path src-tauri/target -Filter *-setup.exe | Select-Object -First 1
+          Write-Host "found: $($exe.FullName)"
+          Copy-Item $exe.FullName -Destination zls-ssh.exe
+
+      - name: Upload macOS dmg
+        if: matrix.platform == 'macos-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: zls-ssh-dmg
+          path: cool-desktop-app/zls-ssh.dmg
+
+      - name: Upload Windows exe
+        if: matrix.platform == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: zls-ssh-exe
+          path: cool-desktop-app/zls-ssh.exe
