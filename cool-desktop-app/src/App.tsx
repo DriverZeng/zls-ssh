@@ -43,8 +43,14 @@ function App() {
   const [booting, setBooting] = useState(true);
 
   useEffect(() => {
-    // Reduced boot animation time to minimize perceived white screen on Windows
-    const t = setTimeout(() => setBooting(false), 800);
+    // Show window after boot animation completes to prevent black screen
+    const t = setTimeout(() => {
+      setBooting(false);
+      // Show the Tauri window after React has rendered the content
+      import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
+        getCurrentWindow().show();
+      });
+    }, 800);
     return () => clearTimeout(t);
   }, []);
 
