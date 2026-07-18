@@ -43,14 +43,13 @@ function App() {
   const [booting, setBooting] = useState(true);
 
   useEffect(() => {
-    // Show window after boot animation completes to prevent black screen
-    const t = setTimeout(() => {
-      setBooting(false);
-      // Show the Tauri window after React has rendered the content
-      import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
-        getCurrentWindow().show();
-      });
-    }, 800);
+    // Show window immediately after first render, then run boot animation
+    import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
+      getCurrentWindow().show();
+    });
+
+    // Hide boot animation after delay
+    const t = setTimeout(() => setBooting(false), 800);
     return () => clearTimeout(t);
   }, []);
 
