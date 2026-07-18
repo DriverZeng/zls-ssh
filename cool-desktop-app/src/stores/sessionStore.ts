@@ -163,11 +163,9 @@ export const useSessionStore = create<SessionState>((set) => ({
   setActiveSession: (sessionId: string | null) => set({ activeSessionId: sessionId }),
 
   focusSession: (sessionId: string) =>
-    set((state) => {
-      const inLayout = collectLayoutSessions(state.layout).includes(sessionId);
-      // Clicking a background tab brings it in as the sole pane; clicking a
-      // pane already in the layout just focuses it.
-      return { activeSessionId: sessionId, layout: inLayout ? state.layout : leaf(sessionId) };
+    set(() => {
+      // Just focus the session without changing layout
+      return { activeSessionId: sessionId };
     }),
 
   splitWithSession: (targetSessionId, draggedSessionId, direction, position) =>
@@ -196,8 +194,6 @@ export const useSessionStore = create<SessionState>((set) => ({
     set((state) => {
       if (!state.activeSessionId || !state.layout) return {};
 
-      // Create a new session ID for the duplicate pane (we'll use the same session for now)
-      // In a real implementation, you might want to create a new SSH session with the same config
       const currentSessionId = state.activeSessionId;
 
       // Find if there's an available background tab to bring into the split
@@ -205,18 +201,21 @@ export const useSessionStore = create<SessionState>((set) => ({
         (tab) => !collectLayoutSessions(state.layout).includes(tab.sessionId)
       );
 
-      // If there's a background tab, use it; otherwise duplicate the current session
-      const newSessionId = backgroundTabs.length > 0
-        ? backgroundTabs[0].sessionId
-        : currentSessionId; // For now, reuse the same session (will need SSH duplication later)
+      // If there's a background tab, use it
+      if (backgroundTabs.length > 0) {
+        const newSessionId = backgroundTabs[0].sessionId;
+        const base = state.layout;
+        if (!collectLayoutSessions(base).includes(currentSessionId)) return {};
 
-      const base = state.layout;
-      if (!collectLayoutSessions(base).includes(currentSessionId)) return {};
+        return {
+          layout: splitAt(base, currentSessionId, newSessionId, direction, position),
+          activeSessionId: newSessionId,
+        };
+      }
 
-      return {
-        layout: splitAt(base, currentSessionId, newSessionId, direction, position),
-        activeSessionId: newSessionId,
-      };
+      // No background tabs available - cannot split without a session
+      // User should create a new session first or this will be handled by handleDuplicateSession in App.tsx
+      return {};
     }),
 
   clearSessions: () => set({ tabs: [], activeSessionId: null, layout: null }),

@@ -11,7 +11,7 @@ import { AIAssistant } from './components/ai/AIAssistant';
 import { ResizeHandle } from './components/common/ResizeHandle';
 import { ContextMenu, type MenuItem } from './components/common/ContextMenu';
 import { useSettingsStore } from './stores/settingsStore';
-import { useSessionStore } from './stores/sessionStore';
+import { useSessionStore, collectLayoutSessions } from './stores/sessionStore';
 import { useFileTabStore } from './stores/fileTabStore';
 import { useLayoutStore } from './stores/layoutStore';
 import { useKeyboardShortcuts, DEFAULT_KEY_BINDINGS } from './hooks/useKeyboardShortcuts';
@@ -23,7 +23,7 @@ type LeftSidebarView = 'fileExplorer' | 'sessionManager' | 'batchExecution' | 'm
 
 function App() {
   const { theme } = useSettingsStore();
-  const { tabs, activeSessionId, focusSession, removeSession, setDraggingSession, splitCurrentPane, addSession, splitWithSession } = useSessionStore();
+  const { tabs, activeSessionId, focusSession, removeSession, setDraggingSession, addSession, splitWithSession } = useSessionStore();
   const { fileTabs, activeFileTabId, setActiveFileTab, removeFileTab } = useFileTabStore();
   const {
     leftSidebarVisible,
@@ -95,7 +95,7 @@ function App() {
       ...DEFAULT_KEY_BINDINGS.SPLIT_RIGHT,
       action: () => {
         if (activeSessionId) {
-          splitCurrentPane('row', 'after');
+          handleSplitSessionInDirection(activeSessionId, 'row', 'after');
         }
       },
     },
@@ -103,7 +103,7 @@ function App() {
       ...DEFAULT_KEY_BINDINGS.SPLIT_DOWN,
       action: () => {
         if (activeSessionId) {
-          splitCurrentPane('column', 'after');
+          handleSplitSessionInDirection(activeSessionId, 'column', 'after');
         }
       },
     },
@@ -126,67 +126,69 @@ function App() {
     try {
       // Create a new SSH connection with the same config
       const newSessionId = await sshConnect(tab.info as any);
-      addSession(newSessionId, `${tab.displayName} (Copy)`);
+      const newDisplayName = `${tab.displayName} (Copy)`;
 
-      // Split the current pane with the new session
-      if (activeSessionId) {
-        splitWithSession(activeSessionId, newSessionId, 'row', 'after');
-      }
+      // Add the new session
+      addSession(newSessionId, newDisplayName);
+
+      // Wait for state to update, then split
+      setTimeout(() => {
+        const currentLayout = useSessionStore.getState().layout;
+        if (!currentLayout) return;
+
+        const layoutSessions = collectLayoutSessions(currentLayout);
+
+        // If the clicked session is in the layout, split from it
+        if (layoutSessions.includes(sessionId)) {
+          splitWithSession(sessionId, newSessionId, 'row', 'after');
+        } else {
+          // If clicked session is not in layout, create a new split layout with both
+          const newLayout: any = {
+            id: `n${Date.now()}`,
+            type: 'split',
+            direction: 'row',
+            children: [
+              { id: `n${Date.now()}_1`, type: 'leaf', sessionId: sessionId },
+              { id: `n${Date.now()}_2`, type: 'leaf', sessionId: newSessionId }
+            ],
+            sizes: [0.5, 0.5]
+          };
+          useSessionStore.setState({ layout: newLayout, activeSessionId: newSessionId });
+        }
+      }, 150);
     } catch (err) {
       console.error('Failed to duplicate session:', err);
     }
   };
 
   const getContextMenuItems = (sessionId: string): MenuItem[] => {
-    const isActive = sessionId === activeSessionId;
-
     return [
       {
         label: 'Split Right',
         icon: 'VscSplitHorizontal',
-        onClick: () => {
-          if (isActive) {
-            splitCurrentPane('row', 'after');
-          } else {
-            focusSession(sessionId);
-            setTimeout(() => splitCurrentPane('row', 'after'), 50);
-          }
+        onClick: async () => {
+          await handleSplitSessionInDirection(sessionId, 'row', 'after');
         },
       },
       {
         label: 'Split Left',
         icon: 'VscSplitHorizontal',
-        onClick: () => {
-          if (isActive) {
-            splitCurrentPane('row', 'before');
-          } else {
-            focusSession(sessionId);
-            setTimeout(() => splitCurrentPane('row', 'before'), 50);
-          }
+        onClick: async () => {
+          await handleSplitSessionInDirection(sessionId, 'row', 'before');
         },
       },
       {
         label: 'Split Down',
         icon: 'VscSplitVertical',
-        onClick: () => {
-          if (isActive) {
-            splitCurrentPane('column', 'after');
-          } else {
-            focusSession(sessionId);
-            setTimeout(() => splitCurrentPane('column', 'after'), 50);
-          }
+        onClick: async () => {
+          await handleSplitSessionInDirection(sessionId, 'column', 'after');
         },
       },
       {
         label: 'Split Up',
         icon: 'VscSplitVertical',
-        onClick: () => {
-          if (isActive) {
-            splitCurrentPane('column', 'before');
-          } else {
-            focusSession(sessionId);
-            setTimeout(() => splitCurrentPane('column', 'before'), 50);
-          }
+        onClick: async () => {
+          await handleSplitSessionInDirection(sessionId, 'column', 'before');
         },
       },
       {
@@ -210,6 +212,79 @@ function App() {
         onClick: () => handleCloseTab(sessionId, { preventDefault: () => {}, stopPropagation: () => {} } as React.MouseEvent),
       },
     ];
+  };
+
+  const handleSplitSessionInDirection = async (sessionId: string, direction: 'row' | 'column', position: 'before' | 'after') => {
+    const tab = tabs.find(t => t.sessionId === sessionId);
+    if (!tab) return;
+
+    const currentLayout = useSessionStore.getState().layout;
+    const layoutSessions = currentLayout ? collectLayoutSessions(currentLayout) : [];
+
+    // Find a background tab to use
+    const backgroundTabs = tabs.filter(t => !layoutSessions.includes(t.sessionId) && t.sessionId !== sessionId);
+
+    if (backgroundTabs.length > 0) {
+      // Use existing background tab
+      const bgSessionId = backgroundTabs[0].sessionId;
+
+      if (layoutSessions.includes(sessionId)) {
+        // Session is in layout, split from it
+        splitWithSession(sessionId, bgSessionId, direction, position);
+      } else {
+        // Session not in layout, create new split
+        const newLayout: any = {
+          id: `n${Date.now()}`,
+          type: 'split',
+          direction,
+          children: position === 'before'
+            ? [
+                { id: `n${Date.now()}_1`, type: 'leaf', sessionId: bgSessionId },
+                { id: `n${Date.now()}_2`, type: 'leaf', sessionId: sessionId }
+              ]
+            : [
+                { id: `n${Date.now()}_1`, type: 'leaf', sessionId: sessionId },
+                { id: `n${Date.now()}_2`, type: 'leaf', sessionId: bgSessionId }
+              ],
+          sizes: [0.5, 0.5]
+        };
+        useSessionStore.setState({ layout: newLayout, activeSessionId: bgSessionId });
+      }
+    } else {
+      // No background tabs - create new session
+      try {
+        const newSessionId = await sshConnect(tab.info as any);
+        addSession(newSessionId, `${tab.displayName} (${tabs.length + 1})`);
+
+        setTimeout(() => {
+          const currentLayout = useSessionStore.getState().layout;
+          const layoutSessions = currentLayout ? collectLayoutSessions(currentLayout) : [];
+
+          if (layoutSessions.includes(sessionId)) {
+            splitWithSession(sessionId, newSessionId, direction, position);
+          } else {
+            const newLayout: any = {
+              id: `n${Date.now()}`,
+              type: 'split',
+              direction,
+              children: position === 'before'
+                ? [
+                    { id: `n${Date.now()}_1`, type: 'leaf', sessionId: newSessionId },
+                    { id: `n${Date.now()}_2`, type: 'leaf', sessionId: sessionId }
+                  ]
+                : [
+                    { id: `n${Date.now()}_1`, type: 'leaf', sessionId: sessionId },
+                    { id: `n${Date.now()}_2`, type: 'leaf', sessionId: newSessionId }
+                  ],
+              sizes: [0.5, 0.5]
+            };
+            useSessionStore.setState({ layout: newLayout, activeSessionId: newSessionId });
+          }
+        }, 150);
+      } catch (err) {
+        console.error('Failed to create new session:', err);
+      }
+    }
   };
 
   const renderLeftSidebar = () => {

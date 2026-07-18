@@ -466,12 +466,25 @@ impl SshSession {
     async fn read_file_bytes(&self, path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         // Use cat with proper path quoting to handle special characters
         let quoted_path = shell_quote(path);
+        // Check if file exists first (works on both Unix and Windows)
+        let check_command = if cfg!(windows) {
+            format!("if exist {} (echo exists) else (echo not_found)", quoted_path)
+        } else {
+            format!("test -f {} && echo exists || echo not_found", quoted_path)
+        };
+
+        let check_output = self.exec_command(&check_command).await?;
+        let check_result = String::from_utf8_lossy(&check_output).trim().to_string();
+
+        if check_result != "exists" {
+            return Err(format!("File does not exist: {}", path).into());
+        }
+
+        // File exists, read it (empty files are valid)
         let command = format!("cat {}", quoted_path);
         println!("Reading file: {}", command);
         let output = self.exec_command(&command).await?;
-        if output.is_empty() {
-            return Err(format!("File is empty or does not exist: {}", path).into());
-        }
+        // Return empty vec for empty files - this is valid
         Ok(output)
     }
 

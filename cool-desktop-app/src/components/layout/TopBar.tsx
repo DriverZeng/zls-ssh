@@ -3,7 +3,6 @@ import { motion } from 'framer-motion';
 import { Icon } from '../common/Icon';
 import { ThemeSwitcher } from '../theme/ThemeSwitcher';
 import { useLayoutStore } from '../../stores/layoutStore';
-import { useSessionStore } from '../../stores/sessionStore';
 
 const IconButton: React.FC<{
   icon: string;
@@ -46,19 +45,6 @@ const IconButton: React.FC<{
 
 export const TopBar: React.FC = () => {
   const { toggleLeftSidebar, toggleRightSidebar, toggleBottomPanel } = useLayoutStore();
-  const { activeSessionId, splitCurrentPane } = useSessionStore();
-
-  const handleSplitHorizontal = () => {
-    if (activeSessionId) {
-      splitCurrentPane('row', 'after');
-    }
-  };
-
-  const handleSplitVertical = () => {
-    if (activeSessionId) {
-      splitCurrentPane('column', 'after');
-    }
-  };
 
   return (
     <motion.div
@@ -155,21 +141,6 @@ export const TopBar: React.FC = () => {
       </div>
 
       <div style={{ flex: 1 }} />
-
-      <div style={{ display: 'flex', gap: '6px' }}>
-        <IconButton
-          icon="VscSplitHorizontal"
-          onClick={handleSplitHorizontal}
-          title="Split Right (Ctrl+\)"
-        />
-        <IconButton
-          icon="VscSplitVertical"
-          onClick={handleSplitVertical}
-          title="Split Down (Ctrl+Shift+\)"
-        />
-      </div>
-
-      <div style={{ width: '1px', height: '24px', background: 'var(--border-color)' }} />
 
       <div style={{ display: 'flex', gap: '6px' }}>
         <IconButton icon="VscMenu" onClick={toggleLeftSidebar} title="Toggle Sidebar" />
