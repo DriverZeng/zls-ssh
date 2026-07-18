@@ -45,3 +45,11 @@ pub struct RemoteFileItem {
     pub modified: Option<String>,
     pub permissions: Option<String>,
 }
+
+/// Result of running a one-shot command on a fresh channel (batch execution).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommandResult {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: i32,
+}

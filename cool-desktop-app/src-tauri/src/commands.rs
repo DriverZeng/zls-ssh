@@ -2,8 +2,8 @@ use tauri::State;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use crate::ssh::{SshManager, SshConfig, TerminalSize, SessionInfo, RemoteFileItem};
-use crate::system::{SystemMetrics, ProcessInfo, get_system_metrics, get_top_processes};
+use crate::ssh::{SshManager, SshConfig, TerminalSize, SessionInfo, RemoteFileItem, CommandResult};
+use crate::system::{SystemMetrics, ProcessInfo, RemoteMetrics, get_system_metrics, get_top_processes};
 
 pub struct AppState {
     pub ssh_manager: Arc<SshManager>,
@@ -144,6 +144,86 @@ pub async fn read_remote_file(
     };
     ssh_manager
         .read_file(&session_id, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn read_remote_file_base64(
+    session_id: String,
+    path: String,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<String, String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
+        .read_file_base64(&session_id, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn list_archive_entries(
+    session_id: String,
+    path: String,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<Vec<RemoteFileItem>, String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
+        .list_archive_entries(&session_id, &path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn read_archive_entry_base64(
+    session_id: String,
+    path: String,
+    entry: String,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<String, String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
+        .read_archive_entry_base64(&session_id, &path, &entry)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn batch_exec(
+    session_id: String,
+    command: String,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<CommandResult, String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
+        .exec_on_session(&session_id, &command)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_remote_metrics_cmd(
+    session_id: String,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<RemoteMetrics, String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
+        .get_remote_metrics(&session_id)
         .await
         .map_err(|e| e.to_string())
 }

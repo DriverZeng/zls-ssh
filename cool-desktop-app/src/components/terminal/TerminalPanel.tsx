@@ -38,7 +38,11 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ sessionId, isActiv
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        backgroundColor: 'var(--bg-secondary)',
+        // Match xterm's own background (see TerminalComponent theme). Using the
+        // theme's --bg-secondary here made a slab of theme colour flash on every
+        // tab switch: while the xterm canvas re-renders in the newly-revealed
+        // slot, this opaque layer is what shows through for a frame.
+        backgroundColor: '#1e1e1e',
       }}
     >
       {error && (

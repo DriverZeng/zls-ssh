@@ -22,6 +22,12 @@ export interface SessionInfo {
   connected: boolean;
 }
 
+export interface CommandResult {
+  stdout: string;
+  stderr: string;
+  exit_code: number;
+}
+
 export const sshConnect = async (config: SshConfig): Promise<string> => {
   return await invoke('ssh_connect', { config });
 };
@@ -57,4 +63,42 @@ export const getSessionInfo = async (
   sessionId: string
 ): Promise<SessionInfo | null> => {
   return await invoke('get_session_info', { sessionId });
+};
+
+export const batchExec = async (
+  sessionId: string,
+  command: string
+): Promise<CommandResult> => {
+  return await invoke('batch_exec', { sessionId, command });
+};
+
+export interface RemoteProcess {
+  pid: number;
+  name: string;
+  cpu_usage: number;
+  memory: number;
+}
+
+export interface RemoteMetrics {
+  cpu_usage: number;
+  memory_used: number;
+  memory_total: number;
+  memory_percent: number;
+  disk_used: number;
+  disk_total: number;
+  disk_percent: number;
+  network_rx: number;
+  network_tx: number;
+  uptime: number;
+  load1: number;
+  load5: number;
+  load15: number;
+  process_count: number;
+  top_processes: RemoteProcess[];
+}
+
+export const getRemoteMetrics = async (
+  sessionId: string
+): Promise<RemoteMetrics> => {
+  return await invoke('get_remote_metrics_cmd', { sessionId });
 };

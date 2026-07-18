@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tauri::Emitter;
 
-use super::types::{AuthMethod, SshConfig, TerminalSize, RemoteFileItem};
+use super::types::{AuthMethod, SshConfig, TerminalSize, RemoteFileItem, CommandResult};
 
 /// Control messages sent to the single task that owns the shell channel.
 /// Keeping read/write/resize on one task avoids lock contention on the channel.
@@ -433,12 +433,29 @@ impl SshSession {
     }
 
     pub async fn read_file(&self, path: &str) -> Result<String, Box<dyn std::error::Error>> {
-        let handle = self.handle.as_ref().ok_or("Session not connected")?;
-        let mut channel = handle.channel_open_session().await?;
+        let output = self.read_file_bytes(path).await?;
+        let content = String::from_utf8_lossy(&output).to_string();
+        Ok(content)
+    }
 
+    /// Read a remote file and return its raw bytes as a base64 string.
+    /// Used for binary files such as images, where lossy UTF-8 decoding would corrupt the data.
+    pub async fn read_file_base64(&self, path: &str) -> Result<String, Box<dyn std::error::Error>> {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let output = self.read_file_bytes(path).await?;
+        Ok(STANDARD.encode(&output))
+    }
+
+    async fn read_file_bytes(&self, path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         let command = format!("cat {}", path);
         println!("Reading file: {}", command);
+        self.exec_command(&command).await
+    }
 
+    /// Run a command over a fresh channel and collect its stdout/stderr bytes.
+    async fn exec_command(&self, command: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let handle = self.handle.as_ref().ok_or("Session not connected")?;
+        let mut channel = handle.channel_open_session().await?;
         channel.exec(true, command).await?;
 
         let mut output = Vec::new();
@@ -454,7 +471,186 @@ impl SshSession {
             }
         }
 
-        let content = String::from_utf8_lossy(&output).to_string();
-        Ok(content)
+        Ok(output)
     }
+
+    /// Run a command on a fresh channel and return its stdout, stderr, and exit
+    /// code separately. Used by batch execution to aggregate per-host results.
+    pub async fn exec_command_result(&self, command: &str) -> Result<CommandResult, Box<dyn std::error::Error>> {
+        let handle = self.handle.as_ref().ok_or("Session not connected")?;
+        let mut channel = handle.channel_open_session().await?;
+        channel.exec(true, command).await?;
+
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut exit_code: i32 = 0;
+        loop {
+            match channel.wait().await {
+                Some(msg) => match msg {
+                    ChannelMsg::Data { ref data } => stdout.extend_from_slice(data),
+                    ChannelMsg::ExtendedData { ref data, .. } => stderr.extend_from_slice(data),
+                    ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
+                    ChannelMsg::Eof => break,
+                    _ => {}
+                }
+                None => break,
+            }
+        }
+
+        Ok(CommandResult {
+            stdout: String::from_utf8_lossy(&stdout).to_string(),
+            stderr: String::from_utf8_lossy(&stderr).to_string(),
+            exit_code,
+        })
+    }
+    /// Supports zip and the tar family (tar/tgz/tar.gz/tar.bz2/tar.xz/tar.zst).
+    pub async fn list_archive_entries(
+        &self,
+        path: &str,
+    ) -> Result<Vec<RemoteFileItem>, Box<dyn std::error::Error>> {
+        let kind = ArchiveKind::detect(path).ok_or("Unsupported archive type")?;
+        let quoted = shell_quote(path);
+
+        match kind {
+            ArchiveKind::Tar => {
+                let out = self.exec_command(&format!("tar -tvf {}", quoted)).await?;
+                Ok(parse_tar_listing(&String::from_utf8_lossy(&out)))
+            }
+            ArchiveKind::Zip => {
+                let out = self.exec_command(&format!("unzip -l {}", quoted)).await?;
+                Ok(parse_zip_listing(&String::from_utf8_lossy(&out)))
+            }
+        }
+    }
+
+    /// Read a single entry from an archive to stdout WITHOUT extracting to disk,
+    /// returning its raw bytes as base64 so both text and binary (images) work.
+    pub async fn read_archive_entry_base64(
+        &self,
+        path: &str,
+        entry: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let kind = ArchiveKind::detect(path).ok_or("Unsupported archive type")?;
+        let quoted = shell_quote(path);
+        let quoted_entry = shell_quote(entry);
+
+        let command = match kind {
+            ArchiveKind::Tar => format!("tar -xOf {} {}", quoted, quoted_entry),
+            ArchiveKind::Zip => format!("unzip -p {} {}", quoted, quoted_entry),
+        };
+
+        let out = self.exec_command(&command).await?;
+        Ok(STANDARD.encode(&out))
+    }
+}
+
+enum ArchiveKind {
+    Tar,
+    Zip,
+}
+
+impl ArchiveKind {
+    fn detect(path: &str) -> Option<Self> {
+        let lower = path.to_lowercase();
+        if lower.ends_with(".zip") {
+            Some(ArchiveKind::Zip)
+        } else if lower.ends_with(".tar")
+            || lower.ends_with(".tar.gz")
+            || lower.ends_with(".tgz")
+            || lower.ends_with(".tar.bz2")
+            || lower.ends_with(".tbz2")
+            || lower.ends_with(".tar.xz")
+            || lower.ends_with(".txz")
+            || lower.ends_with(".tar.zst")
+        {
+            Some(ArchiveKind::Tar)
+        } else {
+            None
+        }
+    }
+}
+
+/// Single-quote a path for safe use in a remote shell command.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Parse `tar -tvf` output into archive entries.
+fn parse_tar_listing(output: &str) -> Vec<RemoteFileItem> {
+    let mut items = Vec::new();
+    for line in output.lines() {
+        let line = line.trim_end();
+        if line.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        // perms owner/group size date time name...
+        if parts.len() < 6 {
+            continue;
+        }
+        let permissions = parts[0];
+        let size = parts[2].parse::<u64>().unwrap_or(0);
+        let mut name = parts[5..].join(" ");
+        // tar shows "link -> target" for symlinks; keep only the entry name.
+        if let Some(idx) = name.find(" -> ") {
+            name.truncate(idx);
+        }
+        let is_directory = permissions.starts_with('d') || name.ends_with('/');
+        let name = name.trim_end_matches('/').to_string();
+        if name.is_empty() {
+            continue;
+        }
+        items.push(RemoteFileItem {
+            name: name.clone(),
+            path: name,
+            is_directory,
+            size,
+            modified: None,
+            permissions: Some(permissions.to_string()),
+        });
+    }
+    items
+}
+
+/// Parse `unzip -l` output into archive entries.
+fn parse_zip_listing(output: &str) -> Vec<RemoteFileItem> {
+    let mut items = Vec::new();
+    let mut in_body = false;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        // The body is delimited by dashed separator lines.
+        if trimmed.starts_with("---------") {
+            in_body = !in_body;
+            continue;
+        }
+        if !in_body {
+            continue;
+        }
+        // "  Length      Date    Time    Name" -> size, date, time, name...
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let size = parts[0].parse::<u64>().unwrap_or(0);
+        // Name starts after size + date + time (3 columns). Preserve spaces in name.
+        let name = parts[3..].join(" ");
+        if name.is_empty() {
+            continue;
+        }
+        let is_directory = name.ends_with('/');
+        let name = name.trim_end_matches('/').to_string();
+        if name.is_empty() {
+            continue;
+        }
+        items.push(RemoteFileItem {
+            name: name.clone(),
+            path: name,
+            is_directory,
+            size,
+            modified: None,
+            permissions: None,
+        });
+    }
+    items
 }

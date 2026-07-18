@@ -195,7 +195,7 @@ body {
 .hud-scanlines {
   position: fixed;
   inset: 0;
-  z-index: 9998;
+  z-index: 0;
   pointer-events: none;
   background: repeating-linear-gradient(
     to bottom,
@@ -315,19 +315,6 @@ button:active { transform: scale(0.96); }
   background-size: cover;
   background-position: center;
   pointer-events: none;
-}
-
-/* Live2D container */
-.live2d-container {
-  position: fixed;
-  right: 20px; bottom: 20px;
-  width: 280px; height: 320px;
-  z-index: 9999;
-  pointer-events: none;
-}
-.live2d-container canvas {
-  width: 100% !important;
-  height: 100% !important;
 }
 
 /* reduced motion */

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { TerminalPanel } from './TerminalPanel';
 import { SplitLayout } from './SplitLayout';
@@ -53,7 +53,13 @@ export const TerminalHost: React.FC<{ hidden: boolean }> = ({ hidden }) => {
   // Move each session's stable container into its slot (if placed in the
   // layout) or the hidden holder (background tab). appendChild relocates the
   // node without React unmounting the portal inside it.
-  useEffect(() => {
+  //
+  // useLayoutEffect (not useEffect) so the terminal DOM lands in the new slot
+  // *before* the browser paints. With a plain useEffect the freshly-mounted
+  // (empty) slot paints one frame first — showing the theme background — and
+  // only then gets the terminal appended, producing a visible flash on every
+  // tab switch.
+  useLayoutEffect(() => {
     tabs.forEach((tab) => {
       const container = getContainer(tab.sessionId);
       const slot = slotsRef.current.get(tab.sessionId);
@@ -73,9 +79,13 @@ export const TerminalHost: React.FC<{ hidden: boolean }> = ({ hidden }) => {
   });
 
   // Nudge terminals to refit after the layout (and thus slot sizes) changes.
-  useEffect(() => {
-    const t = setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
-    return () => clearTimeout(t);
+  // Use rAF instead of a 60ms timeout: a background terminal sits at 0×0 in the
+  // holder, so its xterm canvas keeps its old size. Refitting on the next frame
+  // (rather than 60ms later) fills the newly-revealed slot as soon as possible,
+  // shrinking the window where the panel background shows through.
+  useLayoutEffect(() => {
+    const raf = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    return () => cancelAnimationFrame(raf);
   }, [layout, hidden]);
 
   return (

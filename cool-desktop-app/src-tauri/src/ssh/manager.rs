@@ -4,7 +4,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::session::SshSession;
-use super::types::{SessionInfo, SshConfig, TerminalSize, RemoteFileItem};
+use super::types::{SessionInfo, SshConfig, TerminalSize, RemoteFileItem, CommandResult};
+use crate::system::{RemoteMetrics, REMOTE_METRICS_SCRIPT, parse_remote_metrics};
 
 pub struct SshManager {
     sessions: Arc<RwLock<HashMap<String, Arc<RwLock<SshSession>>>>>,
@@ -156,6 +157,77 @@ impl SshManager {
 
         let session = session_arc.read().await;
         session.read_file(path).await
+    }
+
+    pub async fn read_file_base64(
+        &self,
+        session_id: &str,
+        path: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.read_file_base64(path).await
+    }
+
+    pub async fn list_archive_entries(
+        &self,
+        session_id: &str,
+        path: &str,
+    ) -> Result<Vec<RemoteFileItem>, Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.list_archive_entries(path).await
+    }
+
+    pub async fn read_archive_entry_base64(
+        &self,
+        session_id: &str,
+        path: &str,
+        entry: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.read_archive_entry_base64(path, entry).await
+    }
+
+    pub async fn exec_on_session(
+        &self,
+        session_id: &str,
+        command: &str,
+    ) -> Result<CommandResult, Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.exec_command_result(command).await
+    }
+
+    /// Collect performance metrics from the remote server by running a sampling
+    /// script over SSH and parsing its output.
+    pub async fn get_remote_metrics(
+        &self,
+        session_id: &str,
+    ) -> Result<RemoteMetrics, Box<dyn std::error::Error>> {
+        let result = self.exec_on_session(session_id, REMOTE_METRICS_SCRIPT).await?;
+        Ok(parse_remote_metrics(&result.stdout))
     }
 }
 

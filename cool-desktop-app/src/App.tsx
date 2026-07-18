@@ -264,17 +264,13 @@ function App() {
               {tabs.map((tab) => {
                 const isActive = activeSessionId === tab.sessionId && !activeFileTabId;
                 return (
-                <motion.div
+                <div
                   key={tab.sessionId}
-                  layout
                   draggable
                   onDragStartCapture={(e: React.DragEvent) => {
                     e.dataTransfer.setData('application/x-session-id', tab.sessionId);
                     e.dataTransfer.effectAllowed = 'move';
                   }}
-                  initial={{ opacity: 0, y: -8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
                   onClick={() => {
                     // focusSession syncs the split layout to this session; a
                     // plain setActiveSession would only move the highlight and
@@ -356,7 +352,7 @@ function App() {
                   >
                     ✕
                   </button>
-                </motion.div>
+                </div>
                 );
               })}
 
@@ -472,7 +468,8 @@ function App() {
                   position: 'absolute',
                   top: 0,
                   left: 0,
-                  display: activeFileTabId === fileTab.id ? 'block' : 'none',
+                  display: activeFileTabId === fileTab.id ? 'flex' : 'none',
+                  flexDirection: 'column',
                 }}
               >
                 <FileViewer

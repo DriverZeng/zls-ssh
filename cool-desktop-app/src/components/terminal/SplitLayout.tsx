@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { LayoutNode } from '../../stores/sessionStore';
 import { useSessionStore } from '../../stores/sessionStore';
 
@@ -10,6 +10,9 @@ interface SplitLayoutProps {
   activeSessionId: string | null;
   // Reports the DOM element that a session's terminal should be portaled into.
   registerSlot: (sessionId: string, el: HTMLDivElement | null) => void;
+  // Only show the active-pane outline when there is more than one pane; a lone
+  // full-screen terminal doesn't need a highlight border around it.
+  showOutline: boolean;
 }
 
 // Decide which edge zone the cursor is in (25% margin on each side).
@@ -33,14 +36,19 @@ const zoneFromEvent = (e: React.DragEvent, el: HTMLElement): DropZone => {
 const Leaf: React.FC<{
   sessionId: string;
   isActive: boolean;
+  showOutline: boolean;
   registerSlot: SplitLayoutProps['registerSlot'];
-}> = ({ sessionId, isActive, registerSlot }) => {
+}> = ({ sessionId, isActive, showOutline, registerSlot }) => {
   const slotRef = useRef<HTMLDivElement>(null);
   const [zone, setZone] = useState<DropZone>(null);
   const splitWithSession = useSessionStore((s) => s.splitWithSession);
   const focusSession = useSessionStore((s) => s.focusSession);
 
-  useEffect(() => {
+  // Register the slot before paint (useLayoutEffect) so TerminalHost's
+  // matching layout effect can move the terminal DOM in during the same
+  // pre-paint pass — otherwise the empty slot flashes the theme background for
+  // one frame before the terminal appears.
+  useLayoutEffect(() => {
     registerSlot(sessionId, slotRef.current);
     return () => registerSlot(sessionId, null);
   }, [sessionId, registerSlot]);
@@ -66,7 +74,10 @@ const Leaf: React.FC<{
         width: '100%',
         height: '100%',
         overflow: 'hidden',
-        outline: isActive ? '1px solid var(--accent-color, #4a9eff)' : 'none',
+        // Match xterm's own background so any transient gap (first paint, resize)
+        // shows the terminal colour rather than the animated HUD backdrop behind it.
+        background: '#1e1e1e',
+        outline: showOutline && isActive ? '1px solid var(--accent-color, #4a9eff)' : 'none',
         outlineOffset: '-1px',
       }}
       onMouseDown={() => focusSession(sessionId)}
@@ -134,7 +145,7 @@ const Split: React.FC<{
       {node.children.map((child, i) => (
         <React.Fragment key={child.id}>
           <div style={{ flexBasis: `${node.sizes[i] * 100}%`, flexGrow: 0, flexShrink: 0, overflow: 'hidden' }}>
-            <SplitNode node={child} activeSessionId={activeSessionId} registerSlot={registerSlot} />
+            <SplitNode node={child} activeSessionId={activeSessionId} registerSlot={registerSlot} showOutline />
           </div>
           {i < node.children.length - 1 && (
             <div
@@ -154,13 +165,17 @@ const Split: React.FC<{
   );
 };
 
-const SplitNode: React.FC<SplitLayoutProps> = ({ node, activeSessionId, registerSlot }) => {
+const SplitNode: React.FC<SplitLayoutProps> = ({ node, activeSessionId, registerSlot, showOutline }) => {
   if (node.type === 'leaf') {
-    return <Leaf sessionId={node.sessionId} isActive={node.sessionId === activeSessionId} registerSlot={registerSlot} />;
+    return <Leaf sessionId={node.sessionId} isActive={node.sessionId === activeSessionId} showOutline={showOutline} registerSlot={registerSlot} />;
   }
   return <Split node={node} activeSessionId={activeSessionId} registerSlot={registerSlot} />;
 };
 
-export const SplitLayout: React.FC<SplitLayoutProps> = (props) => <SplitNode {...props} />;
+// A lone top-level leaf is full-screen and needs no outline; nodes inside a
+// split always pass showOutline through Split.
+export const SplitLayout: React.FC<Omit<SplitLayoutProps, 'showOutline'>> = (props) => (
+  <SplitNode {...props} showOutline={false} />
+);
 
 export default SplitLayout;

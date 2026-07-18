@@ -16,7 +16,7 @@ export const useLayoutStore = create<LayoutState>((set) => ({
   leftSidebarVisible: true,
   rightSidebarVisible: true,
   bottomPanelVisible: false,
-  leftSidebarWidth: 250,
+  leftSidebarWidth: 400,
   rightSidebarWidth: 350,
   bottomPanelHeight: 200,
   activeSidebarView: 'fileExplorer',
