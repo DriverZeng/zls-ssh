@@ -27,6 +27,7 @@ pub fn run() {
             list_remote_files,
             read_remote_file,
             read_remote_file_base64,
+            write_remote_file,
             list_archive_entries,
             read_archive_entry_base64,
             get_system_metrics_cmd,

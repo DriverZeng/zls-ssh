@@ -159,6 +159,22 @@ impl SshManager {
         session.read_file(path).await
     }
 
+    pub async fn write_file(
+        &self,
+        session_id: &str,
+        path: &str,
+        content: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.write_file(path, content).await
+    }
+
     pub async fn read_file_base64(
         &self,
         session_id: &str,

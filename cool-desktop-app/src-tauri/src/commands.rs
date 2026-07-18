@@ -165,6 +165,23 @@ pub async fn read_remote_file_base64(
 }
 
 #[tauri::command]
+pub async fn write_remote_file(
+    session_id: String,
+    path: String,
+    content: String,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<(), String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
+        .write_file(&session_id, &path, &content)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn list_archive_entries(
     session_id: String,
     path: String,
