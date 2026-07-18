@@ -138,28 +138,38 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
     };
   }, [sessionId]);
 
-  // Focus terminal when it becomes active
+  // Focus terminal when it becomes active and trigger fit to fix Windows display issues
   useEffect(() => {
-    if (isActive && xtermRef.current) {
+    if (isActive && xtermRef.current && fitAddonRef.current) {
       setTimeout(() => {
-        xtermRef.current?.focus();
+        const term = xtermRef.current;
+        const fitAddon = fitAddonRef.current;
+        if (term && fitAddon) {
+          // Force fit to recalculate dimensions - fixes display corruption on Windows
+          fitAddon.fit();
+          term.focus();
+        }
       }, 50);
     }
   }, [isActive]);
 
-  // Auto focus when terminal becomes visible
+  // Auto focus and refit when terminal becomes visible
   useEffect(() => {
-    if (!terminalRef.current || !xtermRef.current) return;
+    if (!terminalRef.current || !xtermRef.current || !fitAddonRef.current) return;
 
     const element = terminalRef.current;
     const term = xtermRef.current;
+    const fitAddon = fitAddonRef.current;
 
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting && isActive) {
-            // Terminal is visible and active, focus it
+            // Terminal is visible and active - refit and focus to fix Windows display corruption
             setTimeout(() => {
+              // Skip refit when the container has no dimensions
+              if (element.offsetWidth === 0 || element.offsetHeight === 0) return;
+              fitAddon.fit();
               term.focus();
             }, 50);
           }

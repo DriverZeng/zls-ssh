@@ -43,7 +43,8 @@ function App() {
   const [booting, setBooting] = useState(true);
 
   useEffect(() => {
-    const t = setTimeout(() => setBooting(false), 1600);
+    // Reduced boot animation time to minimize perceived white screen on Windows
+    const t = setTimeout(() => setBooting(false), 800);
     return () => clearTimeout(t);
   }, []);
 

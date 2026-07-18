@@ -779,7 +779,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
                 e.currentTarget.style.borderColor = 'var(--accent-color)';
               }}
             >
-              {saveSession ? 'Save & Connect' : 'Connect'}
+              {saveSession ? 'Save' : 'Connect'}
             </button>
           </div>
         </form>

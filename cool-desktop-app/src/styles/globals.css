@@ -1,4 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400;500;600;700&family=Share+Tech+Mono&family=Orbitron:wght@500;700;900&display=swap');
+/* Removed external font loading to prevent startup white screen on Windows.
+   Using system monospace and sans-serif fonts for instant rendering. */
 
 :root {
   /* === Sci-Fi HUD core palette === */
@@ -21,10 +22,10 @@
   --glass-border: rgba(0, 240, 255, 0.22);
   --glass-shadow: 0 8px 32px rgba(0, 240, 255, 0.08);
 
-  /* Fonts */
-  --font-display: 'Orbitron', 'Share Tech Mono', monospace;
-  --font-mono: 'Fira Code', 'Share Tech Mono', monospace;
-  --font-hud: 'Share Tech Mono', monospace;
+  /* Fonts - using system fonts for instant rendering */
+  --font-display: 'Segoe UI', 'Arial', sans-serif;
+  --font-mono: 'Consolas', 'Monaco', 'Courier New', monospace;
+  --font-hud: 'Consolas', 'Monaco', monospace;
 
   /* Motion */
   --ease-hud: cubic-bezier(0.16, 1, 0.3, 1);

@@ -464,9 +464,15 @@ impl SshSession {
     }
 
     async fn read_file_bytes(&self, path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        let command = format!("cat {}", path);
+        // Use cat with proper path quoting to handle special characters
+        let quoted_path = shell_quote(path);
+        let command = format!("cat {}", quoted_path);
         println!("Reading file: {}", command);
-        self.exec_command(&command).await
+        let output = self.exec_command(&command).await?;
+        if output.is_empty() {
+            return Err(format!("File is empty or does not exist: {}", path).into());
+        }
+        Ok(output)
     }
 
     /// Run a command over a fresh channel and collect its stdout/stderr bytes.
@@ -476,16 +482,23 @@ impl SshSession {
         channel.exec(true, command).await?;
 
         let mut output = Vec::new();
+        let mut stderr_output = Vec::new();
         loop {
             match channel.wait().await {
                 Some(msg) => match msg {
                     ChannelMsg::Data { ref data } => output.extend_from_slice(data),
-                    ChannelMsg::ExtendedData { ref data, .. } => output.extend_from_slice(data),
+                    ChannelMsg::ExtendedData { ref data, .. } => stderr_output.extend_from_slice(data),
                     ChannelMsg::Eof | ChannelMsg::ExitStatus { .. } => break,
                     _ => {}
                 }
                 None => break,
             }
+        }
+
+        // If there's stderr output and no stdout, include stderr in the error
+        if output.is_empty() && !stderr_output.is_empty() {
+            let err_msg = String::from_utf8_lossy(&stderr_output);
+            return Err(format!("Command failed: {}", err_msg.trim()).into());
         }
 
         Ok(output)

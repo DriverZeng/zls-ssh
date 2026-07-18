@@ -53,6 +53,27 @@ export const SessionManager: React.FC = () => {
   };
 
   const handleSaveSession = async (config: SshConfig, saveName?: string) => {
+    // If a name is provided, just save the session without connecting (like Xshell)
+    if (saveName) {
+      const newSession: SavedSession = {
+        id: Date.now().toString(),
+        name: saveName,
+        config,
+        folder: selectedFolder,
+      };
+
+      const newFolders = folders.map((folder) => {
+        if (folder.id === selectedFolder) {
+          return { ...folder, sessions: [...folder.sessions, newSession] };
+        }
+        return folder;
+      });
+      saveToStorage(newFolders);
+      setShowDialog(false);
+      return;
+    }
+
+    // Otherwise, connect immediately (quick connect without saving)
     setConnecting(true);
     setError(null);
 
@@ -60,25 +81,6 @@ export const SessionManager: React.FC = () => {
       const sessionId = await sshConnect(config);
       addSession(sessionId, `${config.username}@${config.host}`);
       setActiveSession(sessionId);
-
-      // Save to folder if name provided
-      if (saveName) {
-        const newSession: SavedSession = {
-          id: Date.now().toString(),
-          name: saveName,
-          config,
-          folder: selectedFolder,
-        };
-
-        const newFolders = folders.map((folder) => {
-          if (folder.id === selectedFolder) {
-            return { ...folder, sessions: [...folder.sessions, newSession] };
-          }
-          return folder;
-        });
-        saveToStorage(newFolders);
-      }
-
       setShowDialog(false);
     } catch (err) {
       setError(`Failed to connect: ${err}`);
