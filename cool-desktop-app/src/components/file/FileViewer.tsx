@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import CodeMirror from '@uiw/react-codemirror';
+import { vscodeDark } from '@uiw/codemirror-theme-vscode';
+import { languageExtension } from './editorLanguage';
 
 interface FileViewerProps {
   sessionId: string;
@@ -78,9 +81,21 @@ export const FileViewer: React.FC<FileViewerProps> = ({
   const [entryLoading, setEntryLoading] = useState(false);
   const [entryError, setEntryError] = useState<string | null>(null);
 
+  // Edit mode state (text files only).
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
   useEffect(() => {
     setSelectedEntry(null);
     setCurrentPath('');
+    setEditing(false);
+    setDraft('');
+    setDirty(false);
+    setSaving(false);
+    setSaveError(null);
     if (archive) {
       loadArchive();
     } else {
@@ -216,6 +231,43 @@ export const FileViewer: React.FC<FileViewerProps> = ({
     setCurrentPath(idx === -1 ? '' : trimmed.slice(0, idx + 1));
   };
 
+  const canEdit = !archive && !imageSrc && !error && !loading;
+
+  const startEditing = () => {
+    setDraft(content);
+    setDirty(false);
+    setSaveError(null);
+    setEditing(true);
+  };
+
+  const cancelEditing = () => {
+    if (dirty && !window.confirm('放弃未保存的修改？')) return;
+    setEditing(false);
+    setDraft('');
+    setDirty(false);
+    setSaveError(null);
+  };
+
+  const saveFile = async () => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      // UTF-8 safe base64 encode (handles CJK / emoji correctly).
+      const contentBase64 = btoa(unescape(encodeURIComponent(draft)));
+      await invoke('write_remote_file', {
+        sessionId,
+        path: filePath,
+        content: contentBase64,
+      });
+      setContent(draft);
+      setDirty(false);
+      setEditing(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div
@@ -295,30 +347,100 @@ export const FileViewer: React.FC<FileViewerProps> = ({
             {archive && selectedEntry ? ` › ${selectedEntry.name}` : ''}
           </span>
         </div>
-        <button
-          onClick={onClose}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+          {canEdit && !editing && (
+            <button
+              onClick={startEditing}
+              title="编辑"
+              style={{
+                background: 'none',
+                border: '1px solid var(--border-color)',
+                color: 'var(--text-secondary)',
+                cursor: 'pointer',
+                fontSize: '11px',
+                padding: '2px 10px',
+                borderRadius: '4px',
+              }}
+            >
+              编辑
+            </button>
+          )}
+          {canEdit && editing && (
+            <>
+              <button
+                onClick={saveFile}
+                disabled={saving}
+                title="保存 (Ctrl/Cmd+S)"
+                style={{
+                  background: 'var(--accent-color)',
+                  border: 'none',
+                  color: '#fff',
+                  cursor: saving ? 'default' : 'pointer',
+                  fontSize: '11px',
+                  padding: '2px 10px',
+                  borderRadius: '4px',
+                  opacity: saving ? 0.6 : 1,
+                }}
+              >
+                {saving ? '保存中…' : '保存'}
+              </button>
+              <button
+                onClick={cancelEditing}
+                disabled={saving}
+                title="取消"
+                style={{
+                  background: 'none',
+                  border: '1px solid var(--border-color)',
+                  color: 'var(--text-secondary)',
+                  cursor: 'pointer',
+                  fontSize: '11px',
+                  padding: '2px 10px',
+                  borderRadius: '4px',
+                }}
+              >
+                取消
+              </button>
+            </>
+          )}
+          <button
+            onClick={onClose}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: 'var(--text-secondary)',
+              cursor: 'pointer',
+              fontSize: '16px',
+              padding: '4px 8px',
+              borderRadius: '4px',
+              transition: 'all 0.2s',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = '#ff4444';
+              e.currentTarget.style.color = 'white';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.color = 'var(--text-secondary)';
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
+      {saveError && (
+        <div
           style={{
-            background: 'none',
-            border: 'none',
-            color: 'var(--text-secondary)',
-            cursor: 'pointer',
-            fontSize: '16px',
-            padding: '4px 8px',
-            borderRadius: '4px',
-            transition: 'all 0.2s',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = '#ff4444';
-            e.currentTarget.style.color = 'white';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = 'transparent';
-            e.currentTarget.style.color = 'var(--text-secondary)';
+            padding: '6px 12px',
+            backgroundColor: 'rgba(255,68,68,0.12)',
+            color: '#ff6b6b',
+            fontSize: '11px',
+            borderBottom: '1px solid var(--border-color)',
           }}
         >
-          ✕
-        </button>
-      </div>
+          保存失败：{saveError}
+        </div>
+      )}
 
       {/* File content */}
       <div style={{ flex: 1, overflow: 'auto', backgroundColor: 'var(--bg-primary)', padding: archive && !selectedEntry ? 0 : '12px' }}>
@@ -471,6 +593,23 @@ export const FileViewer: React.FC<FileViewerProps> = ({
               style={{ maxWidth: '100%', height: 'auto', display: 'block' }}
             />
           </div>
+        ) : editing ? (
+          <CodeMirror
+            value={draft}
+            theme={vscodeDark}
+            extensions={languageExtension(fileName)}
+            onChange={(value) => {
+              setDraft(value);
+              setDirty(true);
+            }}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+                e.preventDefault();
+                saveFile();
+              }
+            }}
+            style={{ fontSize: '12px' }}
+          />
         ) : (
           <pre
             style={{
