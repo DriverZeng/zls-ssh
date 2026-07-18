@@ -9,20 +9,21 @@ import { PerformanceMonitor } from './components/performance/PerformanceMonitor'
 import { BatchExecution } from './components/batch/BatchExecution';
 import { AIAssistant } from './components/ai/AIAssistant';
 import { ResizeHandle } from './components/common/ResizeHandle';
+import { ContextMenu, type MenuItem } from './components/common/ContextMenu';
 import { useSettingsStore } from './stores/settingsStore';
 import { useSessionStore } from './stores/sessionStore';
 import { useFileTabStore } from './stores/fileTabStore';
 import { useLayoutStore } from './stores/layoutStore';
 import { useKeyboardShortcuts, DEFAULT_KEY_BINDINGS } from './hooks/useKeyboardShortcuts';
 import { Icon } from './components/common/Icon';
-import { sshDisconnect } from './utils/ssh';
+import { sshDisconnect, sshConnect } from './utils/ssh';
 import './styles/globals.css';
 
 type LeftSidebarView = 'fileExplorer' | 'sessionManager' | 'batchExecution' | 'monitor';
 
 function App() {
   const { theme } = useSettingsStore();
-  const { tabs, activeSessionId, focusSession, removeSession, setDraggingSession } = useSessionStore();
+  const { tabs, activeSessionId, focusSession, removeSession, setDraggingSession, splitCurrentPane, addSession, splitWithSession } = useSessionStore();
   const { fileTabs, activeFileTabId, setActiveFileTab, removeFileTab } = useFileTabStore();
   const {
     leftSidebarVisible,
@@ -40,6 +41,12 @@ function App() {
   } = useLayoutStore();
   const [leftView, setLeftView] = useState<LeftSidebarView>('sessionManager');
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    isOpen: boolean;
+    x: number;
+    y: number;
+    sessionId: string | null;
+  }>({ isOpen: false, x: 0, y: 0, sessionId: null });
 
   useEffect(() => {
     // Remove pre-rendered HTML splash screen immediately on mount
@@ -84,7 +91,126 @@ function App() {
       ...DEFAULT_KEY_BINDINGS.SHOW_SHORTCUTS,
       action: () => setShowShortcuts(!showShortcuts),
     },
+    {
+      ...DEFAULT_KEY_BINDINGS.SPLIT_RIGHT,
+      action: () => {
+        if (activeSessionId) {
+          splitCurrentPane('row', 'after');
+        }
+      },
+    },
+    {
+      ...DEFAULT_KEY_BINDINGS.SPLIT_DOWN,
+      action: () => {
+        if (activeSessionId) {
+          splitCurrentPane('column', 'after');
+        }
+      },
+    },
   ]);
+
+  const handleContextMenu = (e: React.MouseEvent, sessionId: string) => {
+    e.preventDefault();
+    setContextMenu({
+      isOpen: true,
+      x: e.clientX,
+      y: e.clientY,
+      sessionId,
+    });
+  };
+
+  const handleDuplicateSession = async (sessionId: string) => {
+    const tab = tabs.find((t) => t.sessionId === sessionId);
+    if (!tab) return;
+
+    try {
+      // Create a new SSH connection with the same config
+      const newSessionId = await sshConnect(tab.info as any);
+      addSession(newSessionId, `${tab.displayName} (Copy)`);
+
+      // Split the current pane with the new session
+      if (activeSessionId) {
+        splitWithSession(activeSessionId, newSessionId, 'row', 'after');
+      }
+    } catch (err) {
+      console.error('Failed to duplicate session:', err);
+    }
+  };
+
+  const getContextMenuItems = (sessionId: string): MenuItem[] => {
+    const isActive = sessionId === activeSessionId;
+
+    return [
+      {
+        label: 'Split Right',
+        icon: 'VscSplitHorizontal',
+        onClick: () => {
+          if (isActive) {
+            splitCurrentPane('row', 'after');
+          } else {
+            focusSession(sessionId);
+            setTimeout(() => splitCurrentPane('row', 'after'), 50);
+          }
+        },
+      },
+      {
+        label: 'Split Left',
+        icon: 'VscSplitHorizontal',
+        onClick: () => {
+          if (isActive) {
+            splitCurrentPane('row', 'before');
+          } else {
+            focusSession(sessionId);
+            setTimeout(() => splitCurrentPane('row', 'before'), 50);
+          }
+        },
+      },
+      {
+        label: 'Split Down',
+        icon: 'VscSplitVertical',
+        onClick: () => {
+          if (isActive) {
+            splitCurrentPane('column', 'after');
+          } else {
+            focusSession(sessionId);
+            setTimeout(() => splitCurrentPane('column', 'after'), 50);
+          }
+        },
+      },
+      {
+        label: 'Split Up',
+        icon: 'VscSplitVertical',
+        onClick: () => {
+          if (isActive) {
+            splitCurrentPane('column', 'before');
+          } else {
+            focusSession(sessionId);
+            setTimeout(() => splitCurrentPane('column', 'before'), 50);
+          }
+        },
+      },
+      {
+        divider: true,
+        label: '',
+        onClick: () => {},
+      },
+      {
+        label: 'Duplicate Session',
+        icon: 'VscCopy',
+        onClick: () => handleDuplicateSession(sessionId),
+      },
+      {
+        divider: true,
+        label: '',
+        onClick: () => {},
+      },
+      {
+        label: 'Close',
+        icon: 'VscClose',
+        onClick: () => handleCloseTab(sessionId, { preventDefault: () => {}, stopPropagation: () => {} } as React.MouseEvent),
+      },
+    ];
+  };
 
   const renderLeftSidebar = () => {
     switch (leftView) {
@@ -223,6 +349,8 @@ function App() {
                     focusSession(tab.sessionId);
                     setActiveFileTab(null);
                   }}
+                  onDoubleClick={() => handleDuplicateSession(tab.sessionId)}
+                  onContextMenu={(e) => handleContextMenu(e, tab.sessionId)}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -624,6 +752,15 @@ function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Context Menu */}
+      <ContextMenu
+        isOpen={contextMenu.isOpen}
+        x={contextMenu.x}
+        y={contextMenu.y}
+        items={contextMenu.sessionId ? getContextMenuItems(contextMenu.sessionId) : []}
+        onClose={() => setContextMenu({ isOpen: false, x: 0, y: 0, sessionId: null })}
+      />
 
     </div>
   );

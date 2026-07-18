@@ -106,6 +106,7 @@ interface SessionState {
     direction: 'row' | 'column',
     position: 'before' | 'after'
   ) => void;
+  splitCurrentPane: (direction: 'row' | 'column', position: 'before' | 'after') => void;
   resizePane: (splitId: string, index: number, delta: number) => void;
   clearSessions: () => void;
 }
@@ -190,6 +191,33 @@ export const useSessionStore = create<SessionState>((set) => ({
 
   resizePane: (splitId, index, delta) =>
     set((state) => (state.layout ? { layout: resizeSplit(state.layout, splitId, index, delta) } : {})),
+
+  splitCurrentPane: (direction, position) =>
+    set((state) => {
+      if (!state.activeSessionId || !state.layout) return {};
+
+      // Create a new session ID for the duplicate pane (we'll use the same session for now)
+      // In a real implementation, you might want to create a new SSH session with the same config
+      const currentSessionId = state.activeSessionId;
+
+      // Find if there's an available background tab to bring into the split
+      const backgroundTabs = state.tabs.filter(
+        (tab) => !collectLayoutSessions(state.layout).includes(tab.sessionId)
+      );
+
+      // If there's a background tab, use it; otherwise duplicate the current session
+      const newSessionId = backgroundTabs.length > 0
+        ? backgroundTabs[0].sessionId
+        : currentSessionId; // For now, reuse the same session (will need SSH duplication later)
+
+      const base = state.layout;
+      if (!collectLayoutSessions(base).includes(currentSessionId)) return {};
+
+      return {
+        layout: splitAt(base, currentSessionId, newSessionId, direction, position),
+        activeSessionId: newSessionId,
+      };
+    }),
 
   clearSessions: () => set({ tabs: [], activeSessionId: null, layout: null }),
 }));

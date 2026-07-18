@@ -41,4 +41,6 @@ export const DEFAULT_KEY_BINDINGS = {
   TOGGLE_THEME: { key: 't', ctrlKey: true, description: 'Toggle theme' },
   FOCUS_AI: { key: 'a', ctrlKey: true, shiftKey: true, description: 'Focus AI assistant' },
   SHOW_SHORTCUTS: { key: '?', shiftKey: true, description: 'Show keyboard shortcuts' },
+  SPLIT_RIGHT: { key: '\\', ctrlKey: true, description: 'Split pane right' },
+  SPLIT_DOWN: { key: '\\', ctrlKey: true, shiftKey: true, description: 'Split pane down' },
 };
