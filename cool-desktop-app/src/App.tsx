@@ -43,12 +43,6 @@ function App() {
   const [booting, setBooting] = useState(true);
 
   useEffect(() => {
-    // Show window immediately after first render, then run boot animation
-    import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
-      getCurrentWindow().show();
-    });
-
-    // Hide boot animation after delay
     const t = setTimeout(() => setBooting(false), 800);
     return () => clearTimeout(t);
   }, []);

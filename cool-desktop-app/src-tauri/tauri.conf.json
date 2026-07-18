@@ -15,8 +15,7 @@
         "title": "DriverZeng-Tmux",
         "width": 1200,
         "height": 800,
-        "dragDropEnabled": false,
-        "visible": false
+        "dragDropEnabled": false
       }
     ],
     "security": {
