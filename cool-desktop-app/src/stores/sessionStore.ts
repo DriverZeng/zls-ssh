@@ -90,6 +90,11 @@ interface SessionState {
   tabs: SessionTab[];
   activeSessionId: string | null;
   layout: LayoutNode | null;
+  // sessionId of the tab currently being dragged, or null. Tracked here rather
+  // than via dataTransfer because macOS WKWebView doesn't expose custom
+  // dataTransfer MIME types during dragover, which broke drop-zone detection.
+  draggingSessionId: string | null;
+  setDraggingSession: (sessionId: string | null) => void;
   addSession: (sessionId: string, displayName: string) => void;
   removeSession: (sessionId: string) => void;
   updateSessionInfo: (sessionId: string, info: SessionInfo) => void;
@@ -109,6 +114,9 @@ export const useSessionStore = create<SessionState>((set) => ({
   tabs: [],
   activeSessionId: null,
   layout: null,
+  draggingSessionId: null,
+
+  setDraggingSession: (sessionId) => set({ draggingSessionId: sessionId }),
 
   addSession: (sessionId: string, displayName: string) =>
     set((state) => {

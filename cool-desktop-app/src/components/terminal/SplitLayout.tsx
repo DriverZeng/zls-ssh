@@ -26,7 +26,9 @@ const zoneFromEvent = (e: React.DragEvent, el: HTMLElement): DropZone => {
   const distTop = y;
   const distBottom = 1 - y;
   const min = Math.min(distLeft, distRight, distTop, distBottom);
-  if (min > edge) return null; // center: no split
+  // Center region: default to a right-split so dropping anywhere still works
+  // (Xshell-style), while the edges still pick a specific direction.
+  if (min > edge) return 'right';
   if (min === distLeft) return 'left';
   if (min === distRight) return 'right';
   if (min === distTop) return 'top';
@@ -43,6 +45,8 @@ const Leaf: React.FC<{
   const [zone, setZone] = useState<DropZone>(null);
   const splitWithSession = useSessionStore((s) => s.splitWithSession);
   const focusSession = useSessionStore((s) => s.focusSession);
+  const draggingSessionId = useSessionStore((s) => s.draggingSessionId);
+  const setDraggingSession = useSessionStore((s) => s.setDraggingSession);
 
   // Register the slot before paint (useLayoutEffect) so TerminalHost's
   // matching layout effect can move the terminal DOM in during the same
@@ -82,16 +86,19 @@ const Leaf: React.FC<{
       }}
       onMouseDown={() => focusSession(sessionId)}
       onDragOver={(e) => {
-        // Only react to tab drags carrying a sessionId.
-        if (!e.dataTransfer.types.includes('application/x-session-id')) return;
+        // A tab drag is in progress if the store has a dragging session that
+        // isn't this pane. (dataTransfer types are unreadable during dragover
+        // in WKWebView, so we rely on the store instead.)
+        if (!draggingSessionId || draggingSessionId === sessionId) return;
         e.preventDefault();
         setZone(zoneFromEvent(e, e.currentTarget));
       }}
       onDragLeave={() => setZone(null)}
       onDrop={(e) => {
-        const dragged = e.dataTransfer.getData('application/x-session-id');
+        const dragged = draggingSessionId;
         const z = zoneFromEvent(e, e.currentTarget);
         setZone(null);
+        setDraggingSession(null);
         if (!dragged || !z || dragged === sessionId) return;
         e.preventDefault();
         const direction = z === 'left' || z === 'right' ? 'row' : 'column';

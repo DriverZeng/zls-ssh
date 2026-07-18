@@ -22,7 +22,7 @@ type LeftSidebarView = 'fileExplorer' | 'sessionManager' | 'batchExecution' | 'm
 
 function App() {
   const { theme } = useSettingsStore();
-  const { tabs, activeSessionId, focusSession, removeSession } = useSessionStore();
+  const { tabs, activeSessionId, focusSession, removeSession, setDraggingSession } = useSessionStore();
   const { fileTabs, activeFileTabId, setActiveFileTab, removeFileTab } = useFileTabStore();
   const {
     leftSidebarVisible,
@@ -267,10 +267,16 @@ function App() {
                 <div
                   key={tab.sessionId}
                   draggable
-                  onDragStartCapture={(e: React.DragEvent) => {
-                    e.dataTransfer.setData('application/x-session-id', tab.sessionId);
+                  onDragStart={(e: React.DragEvent) => {
+                    // Track the dragged session in the store; WKWebView hides
+                    // custom dataTransfer types during dragover, so the drop
+                    // zones can't read them there. Still set dataTransfer so the
+                    // OS treats this as a valid drag.
+                    e.dataTransfer.setData('text/plain', tab.sessionId);
                     e.dataTransfer.effectAllowed = 'move';
+                    setDraggingSession(tab.sessionId);
                   }}
+                  onDragEnd={() => setDraggingSession(null)}
                   onClick={() => {
                     // focusSession syncs the split layout to this session; a
                     // plain setActiveSession would only move the highlight and
