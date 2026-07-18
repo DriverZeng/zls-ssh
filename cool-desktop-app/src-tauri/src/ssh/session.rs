@@ -576,6 +576,13 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// Build the shell command that writes `content_base64` (a base64-encoded
+/// payload) to `path`. base64 contains only [A-Za-z0-9+/=], so it is safe to
+/// embed in single quotes; the path is shell-quoted separately.
+fn build_write_command(path: &str, content_base64: &str) -> String {
+    format!("printf '%s' '{}' | base64 -d > {}", content_base64, shell_quote(path))
+}
+
 /// Parse `tar -tvf` output into archive entries.
 fn parse_tar_listing(output: &str) -> Vec<RemoteFileItem> {
     let mut items = Vec::new();
@@ -653,4 +660,21 @@ fn parse_zip_listing(output: &str) -> Vec<RemoteFileItem> {
         });
     }
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_write_command_quotes_path_and_pipes_base64() {
+        let cmd = build_write_command("/tmp/a b.txt", "aGVsbG8=");
+        assert_eq!(cmd, "printf '%s' 'aGVsbG8=' | base64 -d > '/tmp/a b.txt'");
+    }
+
+    #[test]
+    fn build_write_command_escapes_single_quote_in_path() {
+        let cmd = build_write_command("/tmp/it's.txt", "eA==");
+        assert_eq!(cmd, "printf '%s' 'eA==' | base64 -d > '/tmp/it'\\''s.txt'");
+    }
 }
