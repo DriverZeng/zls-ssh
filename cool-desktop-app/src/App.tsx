@@ -40,18 +40,13 @@ function App() {
   } = useLayoutStore();
   const [leftView, setLeftView] = useState<LeftSidebarView>('sessionManager');
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const [booting, setBooting] = useState(true);
 
   useEffect(() => {
-    // Remove pre-rendered HTML splash screen
+    // Remove pre-rendered HTML splash screen immediately on mount
     const splash = document.getElementById('splash');
     if (splash) {
       splash.remove();
     }
-
-    // Show React boot animation for 1600ms
-    const t = setTimeout(() => setBooting(false), 1600);
-    return () => clearTimeout(t);
   }, []);
 
   const handleCloseTab = async (sessionId: string, e: React.MouseEvent) => {
@@ -123,69 +118,6 @@ function App() {
         <div className="hud-blob b3" />
       </div>
       <div className="hud-scanlines" />
-
-      {/* Boot sequence overlay */}
-      <AnimatePresence>
-        {booting && (
-          <motion.div
-            initial={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              zIndex: 10000,
-              background: 'var(--bg-primary)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '20px',
-            }}
-          >
-            <motion.div
-              initial={{ scale: 0.8, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ duration: 0.5, ease: [0.34, 1.56, 0.64, 1] }}
-              className="gradient-text"
-              style={{
-                fontFamily: 'var(--font-display)',
-                fontSize: '32px',
-                fontWeight: 900,
-                letterSpacing: '4px',
-              }}
-            >
-              ZLS · SSH
-            </motion.div>
-            <div style={{
-              width: '220px',
-              height: '3px',
-              background: 'var(--bg-tertiary)',
-              borderRadius: '2px',
-              overflow: 'hidden',
-            }}>
-              <motion.div
-                initial={{ width: '0%' }}
-                animate={{ width: '100%' }}
-                transition={{ duration: 1.3, ease: 'easeInOut' }}
-                style={{
-                  height: '100%',
-                  background: 'linear-gradient(90deg, var(--neon-cyan), var(--neon-purple))',
-                  boxShadow: '0 0 10px var(--glow-accent)',
-                }}
-              />
-            </div>
-            <div style={{
-              fontFamily: 'var(--font-hud)',
-              fontSize: '11px',
-              color: 'var(--text-secondary)',
-              letterSpacing: '2px',
-            }}>
-              INITIALIZING SECURE SHELL...
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       <TopBar />
       <div style={{
