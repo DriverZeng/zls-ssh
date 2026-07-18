@@ -446,6 +446,23 @@ impl SshSession {
         Ok(STANDARD.encode(&output))
     }
 
+    /// Write `content_base64` (base64-encoded bytes) to a remote file at `path`.
+    /// Returns an error carrying stderr if the remote command exits non-zero
+    /// (e.g. permission denied).
+    pub async fn write_file(&self, path: &str, content_base64: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let command = build_write_command(path, content_base64);
+        let result = self.exec_command_result(&command).await?;
+        if result.exit_code != 0 {
+            let msg = if result.stderr.trim().is_empty() {
+                format!("write failed with exit code {}", result.exit_code)
+            } else {
+                result.stderr.trim().to_string()
+            };
+            return Err(msg.into());
+        }
+        Ok(())
+    }
+
     async fn read_file_bytes(&self, path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         let command = format!("cat {}", path);
         println!("Reading file: {}", command);
