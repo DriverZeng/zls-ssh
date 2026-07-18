@@ -31,6 +31,9 @@ export const SessionManager: React.FC = () => {
   // Folder pending deletion confirmation. Native confirm() is disabled in the
   // Tauri webview, so we use an inline two-step confirm instead.
   const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<string | null>(null);
+  // Drag and drop state
+  const [draggedSession, setDraggedSession] = useState<{ sessionId: string; folderId: string } | null>(null);
+  const [dropTargetFolder, setDropTargetFolder] = useState<string | null>(null);
 
   // Load saved sessions from localStorage
   useEffect(() => {
@@ -175,6 +178,79 @@ export const SessionManager: React.FC = () => {
     setEditingFolderName(currentName);
   };
 
+  // Drag and drop handlers
+  const handleDragStart = (e: React.DragEvent, sessionId: string, folderId: string) => {
+    e.stopPropagation();
+    setDraggedSession({ sessionId, folderId });
+    // Set drag data for cross-window compatibility (important for Windows)
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', sessionId);
+  };
+
+  const handleDragEnd = (e: React.DragEvent) => {
+    e.stopPropagation();
+    setDraggedSession(null);
+    setDropTargetFolder(null);
+  };
+
+  const handleDragOver = (e: React.DragEvent, folderId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    // Only show drop target if dragging to a different folder
+    if (draggedSession && draggedSession.folderId !== folderId) {
+      e.dataTransfer.dropEffect = 'move';
+      setDropTargetFolder(folderId);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDropTargetFolder(null);
+  };
+
+  const handleDrop = (e: React.DragEvent, targetFolderId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (!draggedSession || draggedSession.folderId === targetFolderId) {
+      setDropTargetFolder(null);
+      return;
+    }
+
+    // Move session from source folder to target folder
+    const sourceFolderId = draggedSession.folderId;
+    const sessionId = draggedSession.sessionId;
+
+    const newFolders = folders.map((folder) => {
+      // Remove from source folder
+      if (folder.id === sourceFolderId) {
+        return {
+          ...folder,
+          sessions: folder.sessions.filter((s) => s.id !== sessionId),
+        };
+      }
+      // Add to target folder
+      if (folder.id === targetFolderId) {
+        const sessionToMove = folders
+          .find((f) => f.id === sourceFolderId)
+          ?.sessions.find((s) => s.id === sessionId);
+
+        if (sessionToMove) {
+          return {
+            ...folder,
+            sessions: [...folder.sessions, { ...sessionToMove, folder: targetFolderId }],
+          };
+        }
+      }
+      return folder;
+    });
+
+    saveToStorage(newFolders);
+    setDraggedSession(null);
+    setDropTargetFolder(null);
+  };
+
   return (
     <div
       style={{
@@ -306,14 +382,18 @@ export const SessionManager: React.FC = () => {
           <div key={folder.id} style={{ marginBottom: '8px' }}>
             {/* Folder Header */}
             <div
+              onDragOver={(e) => handleDragOver(e, folder.id)}
+              onDragLeave={handleDragLeave}
+              onDrop={(e) => handleDrop(e, folder.id)}
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 padding: '8px 12px',
                 borderRadius: '6px',
-                backgroundColor: 'var(--bg-tertiary)',
+                backgroundColor: dropTargetFolder === folder.id ? 'var(--hover-bg)' : 'var(--bg-tertiary)',
                 marginBottom: '4px',
                 transition: 'background-color 0.2s',
+                border: dropTargetFolder === folder.id ? '2px dashed var(--accent-color)' : '2px solid transparent',
               }}
             >
               <span
@@ -450,18 +530,24 @@ export const SessionManager: React.FC = () => {
                       animate={{ opacity: 1, x: 0 }}
                       transition={{ delay: idx * 0.04, duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
                       whileHover={{ x: 3 }}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '10px',
-                        padding: '10px 12px',
-                        marginBottom: '6px',
-                        borderRadius: '8px',
-                        backgroundColor: 'var(--bg-tertiary)',
-                        border: '1px solid var(--border-color)',
-                        transition: 'border-color 0.2s, box-shadow 0.2s, background-color 0.2s',
-                        cursor: 'pointer',
-                      }}
+                    >
+                      <div
+                        draggable
+                        onDragStart={(e) => handleDragStart(e, session.id, folder.id)}
+                        onDragEnd={handleDragEnd}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '10px',
+                          padding: '10px 12px',
+                          marginBottom: '6px',
+                          borderRadius: '8px',
+                          backgroundColor: 'var(--bg-tertiary)',
+                          border: '1px solid var(--border-color)',
+                          transition: 'border-color 0.2s, box-shadow 0.2s, background-color 0.2s',
+                          cursor: draggedSession?.sessionId === session.id ? 'grabbing' : 'grab',
+                          opacity: draggedSession?.sessionId === session.id ? 0.5 : 1,
+                        }}
                       onMouseEnter={(e) => {
                         e.currentTarget.style.borderColor = 'var(--accent-color)';
                         e.currentTarget.style.boxShadow = '0 0 14px var(--glow-accent)';
@@ -529,6 +615,7 @@ export const SessionManager: React.FC = () => {
                       >
                         ✕
                       </button>
+                    </div>
                     </motion.div>
                   ))
                 )}
