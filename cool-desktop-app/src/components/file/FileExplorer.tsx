@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useFileTabStore } from '../../stores/fileTabStore';
@@ -21,6 +21,11 @@ export const FileExplorer: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const activeSessionId = useSessionStore((state) => state.getActiveSession());
   const addFileTab = useFileTabStore((state) => state.addFileTab);
+
+  // ── Upload state ────────────────────────────────────────────────────────
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState('');
+  const [isDragOver, setIsDragOver] = useState(false);
 
   const loadFiles = async (path: string) => {
     if (!activeSessionId) {
@@ -66,12 +71,132 @@ export const FileExplorer: React.FC = () => {
     if (file.is_directory) {
       loadFiles(file.path);
     } else {
-      // Open file in a new tab
       if (activeSessionId) {
         addFileTab(activeSessionId, file.path, file.name);
       }
     }
   };
+
+  // ── Upload: drop local files onto File Explorer ─────────────────────────
+
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer.types.includes('Files')) {
+      e.dataTransfer.dropEffect = 'copy';
+      setIsDragOver(true);
+    }
+  }, []);
+
+  const handleDragLeave = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node)) {
+      setIsDragOver(false);
+    }
+  }, []);
+
+  const handleDrop = useCallback(async (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOver(false);
+
+    if (!activeSessionId || !currentPath) return;
+
+    const droppedFiles = Array.from(e.dataTransfer.files);
+    if (droppedFiles.length === 0) return;
+
+    setUploading(true);
+    let completed = 0;
+
+    for (const file of droppedFiles) {
+      setUploadProgress(`Uploading ${file.name} (${completed + 1}/${droppedFiles.length})…`);
+
+      try {
+        // Read file as base64
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const result = reader.result as string;
+            const idx = result.indexOf(',');
+            resolve(idx >= 0 ? result.slice(idx + 1) : result);
+          };
+          reader.onerror = () => reject(new Error('Failed to read file'));
+          reader.readAsDataURL(file);
+        });
+
+        const remotePath = currentPath === '/'
+          ? `/${file.name}`
+          : `${currentPath}/${file.name}`;
+
+        await invoke('write_remote_file', {
+          sessionId: activeSessionId,
+          path: remotePath,
+          content: base64,
+        });
+        completed++;
+      } catch (err) {
+        console.error(`Failed to upload ${file.name}:`, err);
+        setError(`Upload failed: ${file.name} — ${err instanceof Error ? err.message : String(err)}`);
+        break;
+      }
+    }
+
+    setUploading(false);
+    setUploadProgress('');
+    loadFiles(currentPath);
+  }, [activeSessionId, currentPath]);
+
+  // ── Download: drag file entry out to desktop ────────────────────────────
+
+  const handleFileDragStart = useCallback(async (e: React.DragEvent, file: FileItem) => {
+    if (file.is_directory || file.name === '..') {
+      e.preventDefault();
+      return;
+    }
+    if (!activeSessionId) {
+      e.preventDefault();
+      return;
+    }
+
+    // Cancel the browser's default drag — we use native OS drag via Tauri
+    e.preventDefault();
+    e.stopPropagation();
+
+    // Create a ghost drag image
+    const ghost = document.createElement('div');
+    ghost.textContent = `📄 ${file.name}`;
+    ghost.style.cssText = `
+      position: fixed;
+      top: -1000px;
+      left: -1000px;
+      padding: 6px 12px;
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+      font-size: 13px;
+      font-family: var(--font-hud);
+      border: 1px solid var(--accent-color);
+      border-radius: 6px;
+      box-shadow: 0 0 12px var(--glow-accent);
+      white-space: nowrap;
+      z-index: 99999;
+    `;
+    document.body.appendChild(ghost);
+    e.dataTransfer.setDragImage(ghost, 0, 0);
+    setTimeout(() => document.body.removeChild(ghost), 100);
+
+    try {
+      await invoke<string>('start_file_drag', {
+        sessionId: activeSessionId,
+        filePath: file.path,
+        fileName: file.name,
+        fileSize: file.size,
+      });
+    } catch (err) {
+      console.error('Download drag failed:', err);
+      setError(`Download failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [activeSessionId]);
 
   const formatSize = (bytes: number): string => {
     if (bytes === 0) return '0 B';
@@ -83,11 +208,22 @@ export const FileExplorer: React.FC = () => {
 
   return (
     <div
+      onDragOver={handleDragOver}
+      onDragEnter={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       style={{
         height: '100%',
-        backgroundColor: 'var(--bg-secondary)',
+        backgroundColor: isDragOver
+          ? 'rgba(0, 240, 255, 0.06)'
+          : 'var(--bg-secondary)',
         display: 'flex',
         flexDirection: 'column',
+        border: isDragOver
+          ? '2px dashed var(--accent-color)'
+          : '2px solid transparent',
+        transition: 'background-color 0.2s, border-color 0.2s',
+        position: 'relative',
       }}
     >
       <div
@@ -132,6 +268,20 @@ export const FileExplorer: React.FC = () => {
           }}
         />
       </div>
+
+      {/* Upload progress indicator */}
+      {uploading && (
+        <div style={{
+          padding: '6px 12px',
+          backgroundColor: 'rgba(0, 240, 255, 0.1)',
+          color: 'var(--accent-color)',
+          fontSize: '11px',
+          fontFamily: 'var(--font-hud)',
+          borderBottom: '1px solid var(--border-color)',
+        }}>
+          {uploadProgress}
+        </div>
+      )}
 
       <div style={{ flex: 1, overflow: 'auto' }}>
         {!activeSessionId ? (
@@ -181,15 +331,18 @@ export const FileExplorer: React.FC = () => {
         ) : (
           files.map((file, index) => {
             const style = getFileTypeStyle(file.name, file.is_directory, file.permissions);
+            const isDraggable = !file.is_directory && file.name !== '..';
 
             return (
               <div
                 key={index}
+                draggable={isDraggable}
+                onDragStart={isDraggable ? (e) => handleFileDragStart(e, file) : undefined}
                 onClick={() => handleFileClick(file)}
                 style={{
                   padding: '8px 12px',
                   borderBottom: '1px solid var(--border-color)',
-                  cursor: 'pointer',
+                  cursor: isDraggable ? 'grab' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '8px',
