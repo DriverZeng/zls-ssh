@@ -5,28 +5,29 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
     IStream, IAdviseSink, IEnumFORMATETC, IEnumSTATDATA,
-    TYMED_HGLOBAL, TYMED_ISTREAM,
+    IDataObject, IDataObject_Impl,
+    TYMED_HGLOBAL, TYMED_ISTREAM, STGMEDIUM, STGMEDIUM_0,
     FORMATETC, DVASPECT_CONTENT,
 };
-use windows::Win32::System::Com::StructuredStorage::{
-    CreateStreamOnHGlobal, STGMEDIUM, STGMEDIUM_0,
-};
+use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{
-    DoDragDrop, IDropSource, IDropSource_Impl, IDataObject, IDataObject_Impl,
+    DoDragDrop, IDropSource, IDropSource_Impl,
     DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
+};
+use windows::Win32::System::SystemServices::{
     DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
 };
 use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::UI::Shell::{FILEGROUPDESCRIPTORW, FD_PROGRESSUI};
+use windows::Win32::UI::Input::KeyboardAndMouse::MODIFIERKEYS_FLAGS;
 
 use super::{DragContext, DragResult};
 
-// MK_LBUTTON = 0x0001, MK_RBUTTON = 0x0002 (from winuser.h)
+// MK_LBUTTON = 0x0001, MK_RBUTTON = 0x0002
 const MK_LBUTTON: u32 = 0x0001;
 const MK_RBUTTON: u32 = 0x0002;
 
-// Clipboard format IDs (registered at runtime).
 type CF = u16;
 
 fn file_group_descriptor_format() -> CF {
@@ -177,18 +178,22 @@ impl IDataObject_Impl for DragDataObject_Impl {
 struct DragDropSource;
 
 impl IDropSource_Impl for DragDropSource_Impl {
-    fn QueryContinueDrag(&self, fescapepressed: BOOL, grfkeystate: u32) -> HRESULT {
+    fn QueryContinueDrag(
+        &self,
+        fescapepressed: BOOL,
+        grfkeystate: MODIFIERKEYS_FLAGS,
+    ) -> HRESULT {
         if fescapepressed.as_bool() {
-            return DRAGDROP_S_CANCEL;
+            return HRESULT(DRAGDROP_S_CANCEL);
         }
-        if (grfkeystate & (MK_LBUTTON | MK_RBUTTON)) == 0 {
-            return DRAGDROP_S_DROP;
+        if (grfkeystate.0 & (MK_LBUTTON | MK_RBUTTON)) == 0 {
+            return HRESULT(DRAGDROP_S_DROP);
         }
         S_OK
     }
 
     fn GiveFeedback(&self, _dweffect: DROPEFFECT) -> HRESULT {
-        DRAGDROP_S_USEDEFAULTCURSORS
+        HRESULT(DRAGDROP_S_USEDEFAULTCURSORS)
     }
 }
 
