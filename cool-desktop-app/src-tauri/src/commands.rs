@@ -347,7 +347,7 @@ pub async fn start_file_drag(
 
     #[cfg(target_os = "windows")]
     let result = {
-        let hwnd_val = window.hwnd().map_err(|e| e.to_string())? as isize;
+        let hwnd_val = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
         tokio::task::spawn_blocking(move || {
             crate::drag_download::start_native_file_drag_windows(ctx, hwnd_val)
         })
