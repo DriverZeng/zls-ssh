@@ -19,7 +19,7 @@ export const FileExplorer: React.FC = () => {
   const [files, setFiles] = useState<FileItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const activeSessionId = useSessionStore((state) => state.activeSessionId);
+  const activeSessionId = useSessionStore((state) => state.getActiveSession());
   const addFileTab = useFileTabStore((state) => state.addFileTab);
 
   const loadFiles = async (path: string) => {

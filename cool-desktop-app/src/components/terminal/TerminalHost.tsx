@@ -1,37 +1,22 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { TerminalPanel } from './TerminalPanel';
-import { SplitLayout } from './SplitLayout';
-import { useSessionStore, collectLayoutSessions } from '../../stores/sessionStore';
+import { useSessionStore } from '../../stores/sessionStore';
 
-// Owns every session's terminal as a persistent instance and keeps it in a
-// stable DOM container that is *moved* (via appendChild) into its current
-// layout slot. Moving a node does not make React unmount the portal, so the
-// xterm instance, SSH listener, scrollback, and screen contents all survive
-// dragging/splitting/tab-switching. (An earlier version portaled directly into
-// slot elements; because the portal container changed, React unmounted and
-// recreated the terminal on every layout change, losing the initial prompt and
-// thrashing on multi-tab layouts.)
+// 终端宿主：为每个 session 创建持久化的终端实例，并通过 appendChild
+// 将其移动到对应 pane 的插槽中。移动 DOM 节点不会触发 React unmount，
+// 所以 xterm 实例、SSH 连接、滚动历史都会保留。
 export const TerminalHost: React.FC<{ hidden: boolean }> = ({ hidden }) => {
-  const tabs = useSessionStore((s) => s.tabs);
-  const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const sessions = useSessionStore((s) => s.sessions);
+  const panes = useSessionStore((s) => s.panes);
   const layout = useSessionStore((s) => s.layout);
 
-  // Stable per-session container: created once, never destroyed while the tab
-  // exists. The terminal is portaled into this element permanently.
+  // Stable per-session container: 为每个 session 创建一个持久化的 DOM 容器
   const containersRef = useRef<Map<string, HTMLDivElement>>(new Map());
-  // Live map of sessionId -> visible slot element in the current layout.
-  const slotsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const [, setVersion] = useState(0);
   const holderRef = useRef<HTMLDivElement>(null);
 
-  const registerSlot = useCallback((sessionId: string, el: HTMLDivElement | null) => {
-    if (el) slotsRef.current.set(sessionId, el);
-    else slotsRef.current.delete(sessionId);
-    setVersion((v) => v + 1);
-  }, []);
-
-  // Lazily create (and cache) the stable container for a session.
+  // 懒加载创建（并缓存）一个 session 的稳定容器
   const getContainer = useCallback((sessionId: string): HTMLDivElement => {
     let el = containersRef.current.get(sessionId);
     if (!el) {
@@ -43,69 +28,75 @@ export const TerminalHost: React.FC<{ hidden: boolean }> = ({ hidden }) => {
     return el;
   }, []);
 
-  const layoutSessions = collectLayoutSessions(layout);
+  // 收集当前在布局中显示的所有 sessionIds
+  const visibleSessionIds = new Set<string>();
+  for (const pane of panes.values()) {
+    if (pane.activeTabId) {
+      const activeTab = pane.tabs.find((t) => t.tabId === pane.activeTabId);
+      if (activeTab) {
+        visibleSessionIds.add(activeTab.sessionId);
+      }
+    }
+  }
 
-  // Force one re-render after mount so holder/slot refs exist as move targets.
+  // 强制初始渲染后更新，确保 holder/slot refs 存在
   useEffect(() => {
     setVersion((v) => v + 1);
   }, []);
 
-  // Move each session's stable container into its slot (if placed in the
-  // layout) or the hidden holder (background tab). appendChild relocates the
-  // node without React unmounting the portal inside it.
-  //
-  // useLayoutEffect (not useEffect) so the terminal DOM lands in the new slot
-  // *before* the browser paints. With a plain useEffect the freshly-mounted
-  // (empty) slot paints one frame first — showing the theme background — and
-  // only then gets the terminal appended, producing a visible flash on every
-  // tab switch.
+  // 将每个 session 的稳定容器移动到其对应的插槽（如果在布局中）
+  // 或移动到隐藏容器（后台）
   useLayoutEffect(() => {
-    tabs.forEach((tab) => {
-      const container = getContainer(tab.sessionId);
-      const slot = slotsRef.current.get(tab.sessionId);
-      const target = slot ?? holderRef.current;
+    sessions.forEach((session) => {
+      const container = getContainer(session.sessionId);
+
+      // 找到该 session 应该显示在哪个 pane 的插槽中
+      let targetSlot: HTMLElement | null = null;
+
+      for (const [paneId, pane] of panes.entries()) {
+        const activeTab = pane.tabs.find((t) => t.tabId === pane.activeTabId);
+        if (activeTab && activeTab.sessionId === session.sessionId) {
+          // 找到对应的插槽
+          targetSlot = document.getElementById(`terminal-slot-${paneId}`);
+          break;
+        }
+      }
+
+      // 如果找到插槽，移动到插槽；否则移动到隐藏容器
+      const target = targetSlot ?? holderRef.current;
       if (target && container.parentElement !== target) {
         target.appendChild(container);
       }
     });
 
-    // Drop containers for sessions whose tab is gone.
+    // 清理已删除 session 的容器
     for (const [sessionId, el] of containersRef.current) {
-      if (!tabs.some((t) => t.sessionId === sessionId)) {
+      if (!sessions.has(sessionId)) {
         el.remove();
         containersRef.current.delete(sessionId);
       }
     }
   });
 
-  // Nudge terminals to refit after the layout (and thus slot sizes) changes.
-  // Use rAF instead of a 60ms timeout: a background terminal sits at 0×0 in the
-  // holder, so its xterm canvas keeps its old size. Refitting on the next frame
-  // (rather than 60ms later) fills the newly-revealed slot as soon as possible,
-  // shrinking the window where the panel background shows through.
+  // 布局改变后，触发终端重新适应大小
   useLayoutEffect(() => {
     const raf = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     return () => cancelAnimationFrame(raf);
-  }, [layout, hidden]);
+  }, [layout, hidden, panes]);
 
   return (
     <div style={{ width: '100%', height: '100%', display: hidden ? 'none' : 'block' }}>
-      {/* Layout defines the visible slots. */}
-      {layout && (
-        <SplitLayout node={layout} activeSessionId={activeSessionId} registerSlot={registerSlot} />
-      )}
-
-      {/* Hidden holder keeps background terminals mounted (SSH alive). */}
+      {/* 隐藏容器：保持后台终端挂载（SSH 保持活跃） */}
       <div ref={holderRef} style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden' }} />
 
-      {/* One persistent terminal per tab, portaled into its stable container.
-          The container never changes, so these never unmount. */}
-      {tabs.map((tab) => {
-        const inLayout = layoutSessions.includes(tab.sessionId);
+      {/* 为每个 session 创建一个持久化的终端，通过 portal 放入稳定容器。
+          容器永不改变，所以终端永不卸载。 */}
+      {Array.from(sessions.values()).map((session) => {
+        const isVisible = visibleSessionIds.has(session.sessionId);
         return createPortal(
-          <TerminalPanel sessionId={tab.sessionId} isActive={inLayout && !hidden} />,
-          getContainer(tab.sessionId),
-          tab.sessionId
+          <TerminalPanel sessionId={session.sessionId} isActive={isVisible && !hidden} />,
+          getContainer(session.sessionId),
+          session.sessionId
         );
       })}
     </div>

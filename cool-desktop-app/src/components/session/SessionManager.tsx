@@ -19,7 +19,7 @@ interface Folder {
 }
 
 export const SessionManager: React.FC = () => {
-  const { addSession, setActiveSession } = useSessionStore();
+  const { registerSession, addTab } = useSessionStore();
   const [showDialog, setShowDialog] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,8 +82,18 @@ export const SessionManager: React.FC = () => {
 
     try {
       const sessionId = await sshConnect(config);
-      addSession(sessionId, `${config.username}@${config.host}`);
-      setActiveSession(sessionId);
+
+      // Register session in global registry
+      registerSession(sessionId, {
+        session_id: sessionId,
+        host: config.host,
+        port: config.port,
+        username: config.username,
+        connected: true,
+      }, config);
+
+      // Create a new tab for this session
+      addTab(sessionId, `${config.username}@${config.host}`);
       setShowDialog(false);
     } catch (err) {
       setError(`Failed to connect: ${err}`);
@@ -106,8 +116,18 @@ export const SessionManager: React.FC = () => {
     try {
       console.log('Connecting to:', session.name);
       const sessionId = await sshConnect(session.config);
-      addSession(sessionId, session.name);
-      setActiveSession(sessionId);
+
+      // Register session in global registry
+      registerSession(sessionId, {
+        session_id: sessionId,
+        host: session.config.host,
+        port: session.config.port,
+        username: session.config.username,
+        connected: true,
+      }, session.config);
+
+      // Create a new tab for this session
+      addTab(sessionId, session.name);
       console.log('Connected successfully:', sessionId);
     } catch (err) {
       setError(`Failed to connect: ${err}`);

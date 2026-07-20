@@ -32,7 +32,12 @@ type RunState =
   | { status: 'error'; message: string };
 
 export const BatchExecution: React.FC = () => {
-  const tabs = useSessionStore((state) => state.tabs);
+  // 获取所有 panes 中的所有 tabs
+  const panes = useSessionStore((state) => state.panes);
+  const allTabs = React.useMemo(() => {
+    return Array.from(panes.values()).flatMap((pane) => pane.tabs);
+  }, [panes]);
+
   const [command, setCommand] = useState('');
   const [selectedSessions, setSelectedSessions] = useState<Set<string>>(new Set());
   const [executing, setExecuting] = useState(false);
@@ -43,13 +48,13 @@ export const BatchExecution: React.FC = () => {
   // Drop selections whose session tab has closed.
   useEffect(() => {
     setSelectedSessions((prev) => {
-      const live = new Set(tabs.map((t) => t.sessionId));
+      const live = new Set(allTabs.map((t) => t.sessionId));
       const next = new Set([...prev].filter((id) => live.has(id)));
       return next.size === prev.size ? prev : next;
     });
-  }, [tabs]);
+  }, [allTabs]);
 
-  const allSelected = tabs.length > 0 && selectedSessions.size === tabs.length;
+  const allSelected = allTabs.length > 0 && selectedSessions.size === allTabs.length;
 
   const toggleSession = (sessionId: string) => {
     setSelectedSessions((prev) => {
@@ -61,7 +66,7 @@ export const BatchExecution: React.FC = () => {
   };
 
   const toggleAll = () => {
-    setSelectedSessions(allSelected ? new Set() : new Set(tabs.map((t) => t.sessionId)));
+    setSelectedSessions(allSelected ? new Set() : new Set(allTabs.map((t) => t.sessionId)));
   };
 
   const pushHistory = (cmd: string) => {
@@ -205,7 +210,7 @@ export const BatchExecution: React.FC = () => {
       <div style={{ flex: 1, overflow: 'auto', padding: '12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
           <h4 style={{ margin: 0, fontSize: '12px', fontWeight: 600 }}>Select Sessions</h4>
-          {tabs.length > 0 && (
+          {allTabs.length > 0 && (
             <label style={{ fontSize: '11px', color: 'var(--text-secondary)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
               <input type="checkbox" checked={allSelected} onChange={toggleAll} style={{ cursor: 'pointer' }} />
               Select all
@@ -213,13 +218,13 @@ export const BatchExecution: React.FC = () => {
           )}
         </div>
 
-        {tabs.length === 0 ? (
+        {allTabs.length === 0 ? (
           <div style={{ padding: '16px', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '12px' }}>
             No active sessions
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {tabs.map((tab) => {
+            {allTabs.map((tab) => {
               const selected = selectedSessions.has(tab.sessionId);
               const run = results.get(tab.sessionId);
               return (

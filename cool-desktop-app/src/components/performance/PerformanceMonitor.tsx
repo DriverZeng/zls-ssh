@@ -302,8 +302,8 @@ const LocalSection: React.FC = () => {
 
 // ---- Remote server section (active session) ----
 const RemoteSection: React.FC = () => {
-  const { tabs, activeSessionId } = useSessionStore();
-  const activeTab = tabs.find((t) => t.sessionId === activeSessionId);
+  const activeSessionId = useSessionStore((state) => state.getActiveSession());
+  const sessions = useSessionStore((state) => state.sessions);
   const [metrics, setMetrics] = useState<RemoteMetrics | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -341,9 +341,10 @@ const RemoteSection: React.FC = () => {
     };
   }, [activeSessionId]);
 
-  const hostLabel = activeTab
-    ? `${activeTab.info.username}@${activeTab.info.host}`
-    : activeSessionId;
+  const activeSession = activeSessionId ? sessions.get(activeSessionId) : null;
+  const hostLabel = activeSession && activeSession.config
+    ? `${activeSession.config.username}@${activeSession.config.host}`
+    : activeSessionId || 'No session';
 
   return (
     <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '20px' }}>

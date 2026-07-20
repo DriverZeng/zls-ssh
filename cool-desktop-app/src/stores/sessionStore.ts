@@ -1,221 +1,549 @@
 import { create } from 'zustand';
-import type { SessionInfo } from '../utils/ssh';
+import type { SessionInfo, SshConfig } from '../utils/ssh';
 
-interface SessionTab {
+// ============================================================================
+// iTerm2 / Xshell 数据模型：窗格（Pane）+ 标签（Tab）
+// ============================================================================
+//
+// 核心概念：
+// 1. Session：一个 SSH 连接（全局资源）
+// 2. Tab：标签页，显示一个 Session
+// 3. Pane：窗格，包含自己的标签栏和标签列表
+// 4. Layout：窗格之间的分屏结构（split tree）
+//
+// 层级结构：
+// Window
+//   └── Layout (分屏树)
+//       ├── Pane 1 (左窗格)
+//       │   ├── TabBar (标签栏)
+//       │   │   ├── Tab A
+//       │   │   ├── Tab B
+//       │   │   └── Tab C (active)
+//       │   └── Content (显示 Tab C 的 Session)
+//       └── Pane 2 (右窗格)
+//           ├── TabBar (标签栏)
+//           │   ├── Tab D
+//           │   └── Tab E (active)
+//           └── Content (显示 Tab E 的 Session)
+//
+// 关键点：
+// - 每个 Pane 有自己独立的标签栏
+// - 点击 Pane 1 的标签 A → Pane 1 显示 Session A
+// - 点击 Pane 2 的标签 D → Pane 2 显示 Session D
+// - 标签栏跟着窗格走
+// ============================================================================
+
+// Session：SSH 连接
+export interface Session {
   sessionId: string;
-  displayName: string;
   info: SessionInfo;
+  config?: SshConfig;
 }
 
-// A split-layout tree. A leaf shows one session; a split arranges children
-// left-to-right ('row') or top-to-bottom ('column') with proportional sizes.
+// Tab：标签页
+export interface SessionTab {
+  tabId: string;
+  sessionId: string;  // 显示哪个 Session
+  displayName: string;
+  info: SessionInfo;
+  config?: SshConfig;
+}
+
+// Pane：窗格（有自己的标签栏）
+export interface Pane {
+  paneId: string;
+  tabs: SessionTab[];        // 这个窗格的标签列表
+  activeTabId: string | null; // 当前活跃的标签
+}
+
+// Layout：窗格之间的分屏结构
 export type LayoutNode =
-  | { id: string; type: 'leaf'; sessionId: string }
+  | { id: string; type: 'pane'; paneId: string }
   | {
       id: string;
       type: 'split';
       direction: 'row' | 'column';
       children: LayoutNode[];
-      sizes: number[]; // fractions summing to 1, one per child
+      sizes: number[]; // 每个子节点的比例，和为 1
     };
 
 let nodeCounter = 0;
-const nextId = () => `n${++nodeCounter}`;
+const nextId = () => `node_${++nodeCounter}`;
 
-const leaf = (sessionId: string): LayoutNode => ({ id: nextId(), type: 'leaf', sessionId });
+let paneCounter = 0;
+const nextPaneId = () => `pane_${++paneCounter}`;
 
-// Collect the sessionIds currently placed in the layout.
-export const collectLayoutSessions = (node: LayoutNode | null): string[] => {
+let tabCounter = 0;
+const nextTabId = () => `tab_${++tabCounter}`;
+
+// 创建叶子节点（窗格）
+const paneNode = (paneId: string): LayoutNode => ({
+  id: nextId(),
+  type: 'pane',
+  paneId,
+});
+
+// 收集布局中的所有 paneId
+const collectPaneIds = (node: LayoutNode | null): string[] => {
   if (!node) return [];
-  if (node.type === 'leaf') return [node.sessionId];
-  return node.children.flatMap(collectLayoutSessions);
+  if (node.type === 'pane') return [node.paneId];
+  return node.children.flatMap(collectPaneIds);
 };
 
-// Remove a session's leaf from the tree, collapsing splits that end up with a
-// single child. Returns the new tree (or null when nothing remains).
-const removeLeaf = (node: LayoutNode, sessionId: string): LayoutNode | null => {
-  if (node.type === 'leaf') {
-    return node.sessionId === sessionId ? null : node;
+// 在布局树中找到包含 paneId 的节点
+const findPaneInLayout = (node: LayoutNode, paneId: string): LayoutNode | null => {
+  if (node.type === 'pane') {
+    return node.paneId === paneId ? node : null;
   }
+  for (const child of node.children) {
+    const found = findPaneInLayout(child, paneId);
+    if (found) return found;
+  }
+  return null;
+};
+
+// 从布局树中移除一个 pane，并折叠单子节点的 split
+const removePaneFromLayout = (node: LayoutNode, paneId: string): LayoutNode | null => {
+  if (node.type === 'pane') {
+    return node.paneId === paneId ? null : node;
+  }
+
   const kept: LayoutNode[] = [];
   const keptSizes: number[] = [];
+
   node.children.forEach((child, i) => {
-    const next = removeLeaf(child, sessionId);
-    if (next) {
-      kept.push(next);
+    const result = removePaneFromLayout(child, paneId);
+    if (result) {
+      kept.push(result);
       keptSizes.push(node.sizes[i]);
     }
   });
+
   if (kept.length === 0) return null;
-  if (kept.length === 1) return kept[0]; // collapse single-child split
+  if (kept.length === 1) return kept[0]; // 折叠单子节点
+
   const total = keptSizes.reduce((a, b) => a + b, 0);
-  return { ...node, children: kept, sizes: keptSizes.map((s) => s / total) };
+  return {
+    ...node,
+    children: kept,
+    sizes: keptSizes.map((s) => s / total),
+  };
 };
 
-// Replace the leaf holding targetSessionId with a split that also contains
-// draggedSessionId, oriented per direction/position.
-const splitAt = (
+// 在指定 pane 旁边插入新 pane
+const splitPaneInLayout = (
   node: LayoutNode,
-  targetSessionId: string,
-  draggedSessionId: string,
+  targetPaneId: string,
+  newPaneId: string,
   direction: 'row' | 'column',
   position: 'before' | 'after'
 ): LayoutNode => {
-  if (node.type === 'leaf') {
-    if (node.sessionId !== targetSessionId) return node;
-    const dragged = leaf(draggedSessionId);
-    const children = position === 'before' ? [dragged, node] : [node, dragged];
-    return { id: nextId(), type: 'split', direction, children, sizes: [0.5, 0.5] };
+  if (node.type === 'pane') {
+    if (node.paneId !== targetPaneId) return node;
+
+    const newPaneNode = paneNode(newPaneId);
+    const children = position === 'before'
+      ? [newPaneNode, node]
+      : [node, newPaneNode];
+
+    return {
+      id: nextId(),
+      type: 'split',
+      direction,
+      children,
+      sizes: [0.5, 0.5],
+    };
   }
-  return { ...node, children: node.children.map((c) => splitAt(c, targetSessionId, draggedSessionId, direction, position)) };
+
+  return {
+    ...node,
+    children: node.children.map((c) =>
+      splitPaneInLayout(c, targetPaneId, newPaneId, direction, position)
+    ),
+  };
 };
 
-// Adjust the two sizes on either side of a divider inside the split with splitId.
+// 调整分隔条大小
 const resizeSplit = (node: LayoutNode, splitId: string, index: number, delta: number): LayoutNode => {
-  if (node.type === 'leaf') return node;
+  if (node.type === 'pane') return node;
+
   if (node.id === splitId) {
     const sizes = [...node.sizes];
     const a = sizes[index] + delta;
     const b = sizes[index + 1] - delta;
     const min = 0.08;
+
     if (a < min || b < min) return node;
+
     sizes[index] = a;
     sizes[index + 1] = b;
     return { ...node, sizes };
   }
-  return { ...node, children: node.children.map((c) => resizeSplit(c, splitId, index, delta)) };
+
+  return {
+    ...node,
+    children: node.children.map((c) => resizeSplit(c, splitId, index, delta)),
+  };
 };
 
+// ============================================================================
+// Store 定义
+// ============================================================================
+
 interface SessionState {
-  tabs: SessionTab[];
-  activeSessionId: string | null;
-  layout: LayoutNode | null;
-  // sessionId of the tab currently being dragged, or null. Tracked here rather
-  // than via dataTransfer because macOS WKWebView doesn't expose custom
-  // dataTransfer MIME types during dragover, which broke drop-zone detection.
-  draggingSessionId: string | null;
-  setDraggingSession: (sessionId: string | null) => void;
-  addSession: (sessionId: string, displayName: string) => void;
-  removeSession: (sessionId: string) => void;
+  // 数据
+  sessions: Map<string, Session>;  // 全局 Session 注册表
+  panes: Map<string, Pane>;        // 所有窗格
+  layout: LayoutNode | null;       // 窗格分屏布局
+  activePaneId: string | null;     // 当前活跃的窗格
+
+  // 拖放状态
+  draggingTabId: string | null;
+
+  // Session 管理
+  registerSession: (sessionId: string, info: SessionInfo, config?: SshConfig) => void;
+  unregisterSession: (sessionId: string) => void;
   updateSessionInfo: (sessionId: string, info: SessionInfo) => void;
-  setActiveSession: (sessionId: string | null) => void;
-  focusSession: (sessionId: string) => void;
-  splitWithSession: (
-    targetSessionId: string,
-    draggedSessionId: string,
+
+  // Pane 管理
+  createPane: () => string; // 返回新 paneId
+  removePane: (paneId: string) => void;
+  setActivePane: (paneId: string) => void;
+
+  // Tab 管理（在指定 Pane 内）
+  addTabToPane: (paneId: string, sessionId: string, displayName: string) => void;
+  removeTabFromPane: (paneId: string, tabId: string) => void;
+  setActiveTabInPane: (paneId: string, tabId: string) => void;
+  moveTabBetweenPanes: (tabId: string, fromPaneId: string, toPaneId: string) => void;
+
+  // 分屏操作
+  splitPane: (
+    targetPaneId: string,
     direction: 'row' | 'column',
-    position: 'before' | 'after'
+    position: 'before' | 'after',
+    newSessionId?: string
   ) => void;
-  splitCurrentPane: (direction: 'row' | 'column', position: 'before' | 'after') => void;
+
+  // 调整大小
   resizePane: (splitId: string, index: number, delta: number) => void;
-  clearSessions: () => void;
+
+  // 拖放
+  setDraggingTab: (tabId: string | null) => void;
+
+  // 便捷方法
+  addTab: (sessionId: string, displayName: string) => void; // 快捷创建新 pane + tab
+  getActiveSession: () => string | null;
+  clearAll: () => void;
 }
 
-export const useSessionStore = create<SessionState>((set) => ({
-  tabs: [],
-  activeSessionId: null,
+export const useSessionStore = create<SessionState>((set, get) => ({
+  sessions: new Map(),
+  panes: new Map(),
   layout: null,
-  draggingSessionId: null,
+  activePaneId: null,
+  draggingTabId: null,
 
-  setDraggingSession: (sessionId) => set({ draggingSessionId: sessionId }),
+  // ============================================================================
+  // Session 管理
+  // ============================================================================
 
-  addSession: (sessionId: string, displayName: string) =>
+  registerSession: (sessionId, info, config) =>
     set((state) => {
-      if (state.tabs.some((tab) => tab.sessionId === sessionId)) {
-        return { activeSessionId: sessionId };
+      const sessions = new Map(state.sessions);
+      sessions.set(sessionId, { sessionId, info, config });
+      return { sessions };
+    }),
+
+  unregisterSession: (sessionId) =>
+    set((state) => {
+      const sessions = new Map(state.sessions);
+      sessions.delete(sessionId);
+      return { sessions };
+    }),
+
+  updateSessionInfo: (sessionId, info) =>
+    set((state) => {
+      const sessions = new Map(state.sessions);
+      const session = sessions.get(sessionId);
+      if (session) {
+        sessions.set(sessionId, { ...session, info });
       }
-
-      const newTab: SessionTab = {
-        sessionId,
-        displayName,
-        info: { session_id: sessionId, host: '', port: 22, username: '', connected: true },
-      };
-
-      return {
-        tabs: [...state.tabs, newTab],
-        activeSessionId: sessionId,
-        // Keep existing layout; if no layout exists, create one for this session
-        layout: state.layout || leaf(sessionId),
-      };
+      return { sessions };
     }),
 
-  removeSession: (sessionId: string) =>
+  // ============================================================================
+  // Pane 管理
+  // ============================================================================
+
+  createPane: () => {
+    const paneId = nextPaneId();
     set((state) => {
-      const newTabs = state.tabs.filter((tab) => tab.sessionId !== sessionId);
-      let layout = state.layout ? removeLeaf(state.layout, sessionId) : null;
+      const panes = new Map(state.panes);
+      panes.set(paneId, {
+        paneId,
+        tabs: [],
+        activeTabId: null,
+      });
 
-      let newActiveId = state.activeSessionId;
-      if (state.activeSessionId === sessionId) {
-        newActiveId = newTabs.length > 0 ? newTabs[newTabs.length - 1].sessionId : null;
-      }
-      // If the layout emptied but tabs remain, show the new active session.
-      if (!layout && newActiveId) layout = leaf(newActiveId);
-
-      return { tabs: newTabs, activeSessionId: newActiveId, layout };
-    }),
-
-  updateSessionInfo: (sessionId: string, info: SessionInfo) =>
-    set((state) => ({
-      tabs: state.tabs.map((tab) => (tab.sessionId === sessionId ? { ...tab, info } : tab)),
-    })),
-
-  setActiveSession: (sessionId: string | null) => set({ activeSessionId: sessionId }),
-
-  focusSession: (sessionId: string) =>
-    set(() => {
-      // Just focus the session without changing layout
-      return { activeSessionId: sessionId };
-    }),
-
-  splitWithSession: (targetSessionId, draggedSessionId, direction, position) =>
-    set((state) => {
-      if (!state.layout || targetSessionId === draggedSessionId) return {};
-      // If the dragged session already sits in the layout, pull it out first.
-      const base = collectLayoutSessions(state.layout).includes(draggedSessionId)
-        ? removeLeaf(state.layout, draggedSessionId)
-        : state.layout;
-      if (!base) return {};
-      // The dragged session may have been the split partner of the target; if
-      // the target is gone after removal, just show both is impossible — guard.
-      if (!collectLayoutSessions(base).includes(targetSessionId)) {
-        return { layout: base, activeSessionId: draggedSessionId };
-      }
-      return {
-        layout: splitAt(base, targetSessionId, draggedSessionId, direction, position),
-        activeSessionId: draggedSessionId,
-      };
-    }),
-
-  resizePane: (splitId, index, delta) =>
-    set((state) => (state.layout ? { layout: resizeSplit(state.layout, splitId, index, delta) } : {})),
-
-  splitCurrentPane: (direction, position) =>
-    set((state) => {
-      if (!state.activeSessionId || !state.layout) return {};
-
-      const currentSessionId = state.activeSessionId;
-
-      // Find if there's an available background tab to bring into the split
-      const backgroundTabs = state.tabs.filter(
-        (tab) => !collectLayoutSessions(state.layout).includes(tab.sessionId)
-      );
-
-      // If there's a background tab, use it
-      if (backgroundTabs.length > 0) {
-        const newSessionId = backgroundTabs[0].sessionId;
-        const base = state.layout;
-        if (!collectLayoutSessions(base).includes(currentSessionId)) return {};
-
+      // 如果是第一个 pane，直接设置为 layout 根节点
+      if (!state.layout) {
         return {
-          layout: splitAt(base, currentSessionId, newSessionId, direction, position),
-          activeSessionId: newSessionId,
+          panes,
+          layout: paneNode(paneId),
+          activePaneId: paneId,
         };
       }
 
-      // No background tabs available - cannot split without a session
-      // User should create a new session first or this will be handled by handleDuplicateSession in App.tsx
-      return {};
+      return { panes };
+    });
+    return paneId;
+  },
+
+  removePane: (paneId) =>
+    set((state) => {
+      const panes = new Map(state.panes);
+      panes.delete(paneId);
+
+      const layout = state.layout ? removePaneFromLayout(state.layout, paneId) : null;
+
+      let activePaneId = state.activePaneId;
+      if (activePaneId === paneId) {
+        // 选择第一个可用的 pane
+        const remainingIds = layout ? collectPaneIds(layout) : [];
+        activePaneId = remainingIds[0] || null;
+      }
+
+      return { panes, layout, activePaneId };
     }),
 
-  clearSessions: () => set({ tabs: [], activeSessionId: null, layout: null }),
+  setActivePane: (paneId) => set({ activePaneId: paneId }),
+
+  // ============================================================================
+  // Tab 管理
+  // ============================================================================
+
+  addTabToPane: (paneId, sessionId, displayName) =>
+    set((state) => {
+      const session = state.sessions.get(sessionId);
+      if (!session) {
+        console.error(`Cannot add tab: session ${sessionId} not registered`);
+        return state;
+      }
+
+      const pane = state.panes.get(paneId);
+      if (!pane) {
+        console.error(`Cannot add tab: pane ${paneId} not found`);
+        return state;
+      }
+
+      const tabId = nextTabId();
+      const newTab: SessionTab = {
+        tabId,
+        sessionId,
+        displayName,
+        info: session.info,
+        config: session.config,
+      };
+
+      const panes = new Map(state.panes);
+      panes.set(paneId, {
+        ...pane,
+        tabs: [...pane.tabs, newTab],
+        activeTabId: tabId,
+      });
+
+      return { panes };
+    }),
+
+  removeTabFromPane: (paneId, tabId) =>
+    set((state) => {
+      const pane = state.panes.get(paneId);
+      if (!pane) return state;
+
+      const newTabs = pane.tabs.filter((t) => t.tabId !== tabId);
+
+      // 如果移除后没有标签了，删除整个 pane
+      if (newTabs.length === 0) {
+        get().removePane(paneId);
+        return {};
+      }
+
+      let newActiveTabId = pane.activeTabId;
+      if (newActiveTabId === tabId) {
+        newActiveTabId = newTabs[newTabs.length - 1]?.tabId || null;
+      }
+
+      const panes = new Map(state.panes);
+      panes.set(paneId, {
+        ...pane,
+        tabs: newTabs,
+        activeTabId: newActiveTabId,
+      });
+
+      return { panes };
+    }),
+
+  setActiveTabInPane: (paneId, tabId) =>
+    set((state) => {
+      const pane = state.panes.get(paneId);
+      if (!pane) return state;
+
+      const panes = new Map(state.panes);
+      panes.set(paneId, {
+        ...pane,
+        activeTabId: tabId,
+      });
+
+      return { panes, activePaneId: paneId };
+    }),
+
+  moveTabBetweenPanes: (tabId, fromPaneId, toPaneId) =>
+    set((state) => {
+      const fromPane = state.panes.get(fromPaneId);
+      const toPane = state.panes.get(toPaneId);
+
+      if (!fromPane || !toPane) return state;
+
+      const tab = fromPane.tabs.find((t) => t.tabId === tabId);
+      if (!tab) return state;
+
+      const panes = new Map(state.panes);
+
+      // 从源 pane 移除
+      const newFromTabs = fromPane.tabs.filter((t) => t.tabId !== tabId);
+      if (newFromTabs.length === 0) {
+        // 如果源 pane 空了，删除它
+        get().removePane(fromPaneId);
+      } else {
+        let newActiveTabId = fromPane.activeTabId;
+        if (newActiveTabId === tabId) {
+          newActiveTabId = newFromTabs[0]?.tabId || null;
+        }
+        panes.set(fromPaneId, {
+          ...fromPane,
+          tabs: newFromTabs,
+          activeTabId: newActiveTabId,
+        });
+      }
+
+      // 添加到目标 pane
+      panes.set(toPaneId, {
+        ...toPane,
+        tabs: [...toPane.tabs, tab],
+        activeTabId: tabId,
+      });
+
+      return { panes, activePaneId: toPaneId };
+    }),
+
+  // ============================================================================
+  // 分屏操作
+  // ============================================================================
+
+  splitPane: (targetPaneId, direction, position, newSessionId) =>
+    set((state) => {
+      if (!state.layout) return state;
+
+      // 创建新 pane
+      const newPaneId = nextPaneId();
+      const panes = new Map(state.panes);
+      panes.set(newPaneId, {
+        paneId: newPaneId,
+        tabs: [],
+        activeTabId: null,
+      });
+
+      // 更新布局
+      const layout = splitPaneInLayout(
+        state.layout,
+        targetPaneId,
+        newPaneId,
+        direction,
+        position
+      );
+
+      // 如果提供了 sessionId，在新 pane 中创建一个 tab
+      if (newSessionId) {
+        const session = state.sessions.get(newSessionId);
+        if (session) {
+          const tabId = nextTabId();
+          const newTab: SessionTab = {
+            tabId,
+            sessionId: newSessionId,
+            displayName: `${session.info.username}@${session.info.host}`,
+            info: session.info,
+            config: session.config,
+          };
+
+          panes.set(newPaneId, {
+            paneId: newPaneId,
+            tabs: [newTab],
+            activeTabId: tabId,
+          });
+        }
+      }
+
+      return { panes, layout, activePaneId: newPaneId };
+    }),
+
+  // ============================================================================
+  // 其他
+  // ============================================================================
+
+  resizePane: (splitId, index, delta) =>
+    set((state) => {
+      if (!state.layout) return state;
+      return { layout: resizeSplit(state.layout, splitId, index, delta) };
+    }),
+
+  setDraggingTab: (tabId) => set({ draggingTabId: tabId }),
+
+  // ============================================================================
+  // 便捷方法
+  // ============================================================================
+
+  addTab: (sessionId, displayName) => {
+    const state = get();
+
+    // 如果没有 layout，创建第一个 pane
+    if (!state.layout) {
+      const paneId = get().createPane();
+      get().addTabToPane(paneId, sessionId, displayName);
+      return;
+    }
+
+    // 否则，在当前活动 pane 中添加新 tab
+    if (state.activePaneId) {
+      get().addTabToPane(state.activePaneId, sessionId, displayName);
+    } else {
+      // 如果没有活动 pane，在第一个 pane 中添加
+      const paneIds = collectPaneIds(state.layout);
+      if (paneIds.length > 0) {
+        get().addTabToPane(paneIds[0], sessionId, displayName);
+      }
+    }
+  },
+
+  getActiveSession: () => {
+    const state = get();
+    if (!state.activePaneId) return null;
+
+    const pane = state.panes.get(state.activePaneId);
+    if (!pane || !pane.activeTabId) return null;
+
+    const tab = pane.tabs.find((t) => t.tabId === pane.activeTabId);
+    return tab?.sessionId || null;
+  },
+
+  clearAll: () =>
+    set({
+      sessions: new Map(),
+      panes: new Map(),
+      layout: null,
+      activePaneId: null,
+      draggingTabId: null,
+    }),
 }));
+
+// 导出辅助函数
+export { collectPaneIds, findPaneInLayout };
