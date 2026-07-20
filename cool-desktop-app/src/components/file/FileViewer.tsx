@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import CodeMirror from '@uiw/react-codemirror';
 import { vscodeDark } from '@uiw/codemirror-theme-vscode';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { languageExtension } from './editorLanguage';
 
 interface FileViewerProps {
@@ -231,6 +233,7 @@ export const FileViewer: React.FC<FileViewerProps> = ({
     setCurrentPath(idx === -1 ? '' : trimmed.slice(0, idx + 1));
   };
 
+  const isMarkdown = fileName.endsWith('.md') || fileName.endsWith('.markdown');
   const canEdit = !archive && !imageSrc && !error && !loading;
 
   const startEditing = () => {
@@ -443,7 +446,7 @@ export const FileViewer: React.FC<FileViewerProps> = ({
       )}
 
       {/* File content */}
-      <div style={{ flex: 1, overflow: 'auto', backgroundColor: 'var(--bg-primary)', padding: archive && !selectedEntry ? 0 : '12px' }}>
+      <div style={{ flex: 1, minHeight: 0, overflow: 'auto', backgroundColor: 'var(--bg-primary)', padding: archive && !selectedEntry ? 0 : '12px' }}>
         {loading ? (
           <div
             style={{
@@ -550,14 +553,7 @@ export const FileViewer: React.FC<FileViewerProps> = ({
               {entryError}
             </div>
           ) : entryImageSrc ? (
-            <div
-              style={{
-                minHeight: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
+            <div style={{ overflow: 'auto' }}>
               <img
                 src={entryImageSrc}
                 alt={selectedEntry.name}
@@ -579,25 +575,56 @@ export const FileViewer: React.FC<FileViewerProps> = ({
             </pre>
           )
         ) : imageSrc ? (
-          <div
-            style={{
-              minHeight: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
+          <div style={{ overflow: 'auto', height: '100%' }}>
             <img
               src={imageSrc}
               alt={fileName}
               style={{ maxWidth: '100%', height: 'auto', display: 'block' }}
             />
           </div>
+        ) : editing && isMarkdown ? (
+          // Markdown split-pane editor: left = raw, right = preview
+          <div style={{ display: 'flex', height: '100%', gap: 0 }}>
+            <div style={{ flex: 1, minWidth: 0, borderRight: '1px solid var(--border-color)', overflow: 'hidden' }}>
+              <CodeMirror
+                value={draft}
+                theme={vscodeDark}
+                extensions={languageExtension(fileName)}
+                height="100%"
+                onChange={(value) => {
+                  setDraft(value);
+                  setDirty(true);
+                }}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+                    e.preventDefault();
+                    saveFile();
+                  }
+                }}
+                style={{ fontSize: '12px', height: '100%' }}
+              />
+            </div>
+            <div
+              style={{
+                flex: 1,
+                minWidth: 0,
+                overflow: 'auto',
+                padding: '16px 20px',
+                backgroundColor: 'var(--bg-primary)',
+                color: 'var(--text-primary)',
+                fontSize: '13px',
+                lineHeight: 1.7,
+              }}
+            >
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{draft}</ReactMarkdown>
+            </div>
+          </div>
         ) : editing ? (
           <CodeMirror
             value={draft}
             theme={vscodeDark}
             extensions={languageExtension(fileName)}
+            height="100%"
             onChange={(value) => {
               setDraft(value);
               setDirty(true);
@@ -610,6 +637,18 @@ export const FileViewer: React.FC<FileViewerProps> = ({
             }}
             style={{ fontSize: '12px' }}
           />
+        ) : isMarkdown && content ? (
+          // Markdown view mode: rendered
+          <div
+            style={{
+              padding: '16px 20px',
+              color: 'var(--text-primary)',
+              fontSize: '13px',
+              lineHeight: 1.7,
+            }}
+          >
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+          </div>
         ) : (
           <pre
             style={{

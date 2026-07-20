@@ -144,6 +144,21 @@ impl SshManager {
         session.list_files(path).await
     }
 
+    /// Run `pwd` on the remote session and return the current directory.
+    pub async fn get_current_dir(
+        &self,
+        session_id: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.get_current_dir().await
+    }
+
     pub async fn read_file(
         &self,
         session_id: &str,
@@ -157,22 +172,6 @@ impl SshManager {
 
         let session = session_arc.read().await;
         session.read_file(path).await
-    }
-
-    pub async fn write_file(
-        &self,
-        session_id: &str,
-        path: &str,
-        content: &str,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let session_arc = {
-            let sessions = self.sessions.read().await;
-            sessions.get(session_id).cloned()
-                .ok_or_else(|| format!("Session {} not found", session_id))?
-        };
-
-        let session = session_arc.read().await;
-        session.write_file(path, content).await
     }
 
     pub async fn read_file_base64(
@@ -190,10 +189,35 @@ impl SshManager {
         session.read_file_base64(path).await
     }
 
-    pub async fn read_file_bytes(
+    /// Stream a remote file to a local path using a single SFTP session.
+    pub async fn download_to_path<F>(
+        &self,
+        session_id: &str,
+        remote_path: &str,
+        local_path: &std::path::Path,
+        total_size: u64,
+        on_chunk: F,
+    ) -> Result<(), Box<dyn std::error::Error>>
+    where
+        F: FnMut(u64, u64) + Send + 'static,
+    {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.download_to_path(remote_path, local_path, total_size, on_chunk).await
+    }
+
+    /// Read a chunk of a remote file via SFTP, starting at `offset` bytes.
+    pub async fn read_file_chunked(
         &self,
         session_id: &str,
         path: &str,
+        offset: u64,
+        size: usize,
     ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         let session_arc = {
             let sessions = self.sessions.read().await;
@@ -202,7 +226,43 @@ impl SshManager {
         };
 
         let session = session_arc.read().await;
-        session.read_file_bytes(path).await
+        session.read_file_chunked(path, offset, size).await
+    }
+
+    /// Write a chunk (base64-encoded) to a remote file via shell append.
+    pub async fn write_file_chunk(
+        &self,
+        session_id: &str,
+        path: &str,
+        content_base64: &str,
+        append: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.write_file_chunk(path, content_base64, append).await
+    }
+
+    /// Write a base64-encoded chunk via SFTP (no shell/PTY).
+    pub async fn write_file_chunk_sftp(
+        &self,
+        session_id: &str,
+        path: &str,
+        content_base64: &str,
+        append: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.write_file_chunk_sftp(path, content_base64, append).await
     }
 
     pub async fn list_archive_entries(

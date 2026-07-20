@@ -14,9 +14,11 @@ pub struct FileInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransferProgress {
     pub transfer_id: String,
+    pub file_name: String,
     pub bytes_transferred: u64,
     pub total_bytes: u64,
     pub completed: bool,
+    pub speed_mbps: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

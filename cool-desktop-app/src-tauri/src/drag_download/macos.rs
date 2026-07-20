@@ -94,17 +94,22 @@ unsafe fn create_drag_source_class() -> &'static AnyClass {
 }
 
 pub fn start_drag(ctx: DragContext, ns_window: *mut c_void) -> Result<DragResult, String> {
-    unsafe {
-        // ── 1. Write file data to a temp directory ──────────────────────────
-        let mut temp_path: PathBuf = std::env::temp_dir();
-        temp_path.push(&ctx.file_name);
-
-        std::fs::write(&temp_path, &ctx.file_data)
+    // ── 1. Determine temp file path ────────────────────────────────────
+    let (temp_path, owned_temp) = if let Some(ref existing) = ctx.temp_file_path {
+        (existing.clone(), false) // pre-downloaded by caller
+    } else {
+        let mut p: PathBuf = std::env::temp_dir();
+        p.push(&ctx.file_name);
+        std::fs::write(&p, &ctx.file_data)
             .map_err(|e| format!("Failed to write temp file: {}", e))?;
+        (p, true)
+    };
 
-        let temp_path_str = temp_path
-            .to_str()
-            .ok_or_else(|| "Temp path is not valid UTF-8".to_string())?;
+    let temp_path_str = temp_path
+        .to_str()
+        .ok_or_else(|| "Temp path is not valid UTF-8".to_string())?;
+
+    unsafe {
 
         // ── 2. Create NSURL pointing to the temp file ──────────────────────
         let ns_str = NSString::from_str(temp_path_str);
@@ -145,20 +150,49 @@ pub fn start_drag(ctx: DragContext, ns_window: *mut c_void) -> Result<DragResult
             Retained::from_raw(ptr).unwrap()
         };
 
-        // ── 5. Get content view and current event ─────────────────────────
+        // ── 5. Get content view and create synthetic mouse-down event ─────
+        // We can't rely on [NSApp currentEvent] because the download phase
+        // happens before the drag starts — the original mouse event is long
+        // gone. Create a synthetic left-mouse-down event at the current
+        // mouse position so NSDraggingSession has a valid event to work with.
         let ns_window_obj = ns_window as *mut AnyObject;
         let content_view: *mut AnyObject = msg_send![ns_window_obj, contentView];
 
-        let app_class =
-            AnyClass::get(CStr::from_bytes_with_nul(b"NSApplication\0").unwrap()).unwrap();
-        let app: *mut AnyObject = msg_send![app_class, sharedApplication];
-        let current_event: *mut AnyObject = msg_send![app, currentEvent];
+        // Get current mouse position via NSEvent
+        let nsevent_class =
+            AnyClass::get(CStr::from_bytes_with_nul(b"NSEvent\0").unwrap()).unwrap();
+        let mouse_location: CGPoint = msg_send![nsevent_class, mouseLocation];
+
+        // Convert screen coordinates to window coordinates
+        let window_frame: CGRect = msg_send![ns_window_obj, frame];
+        let local_point = CGPoint {
+            x: mouse_location.x - window_frame.origin.x,
+            y: mouse_location.y - window_frame.origin.y,
+        };
+
+        // Get window number for the synthetic event
+        let win_num: isize = msg_send![ns_window_obj, windowNumber];
+
+        // Create synthetic left-mouse-down event so NSDraggingSession has
+        // a valid event even though the original mouse-down is long gone.
+        let drag_event: *mut AnyObject = msg_send![
+            nsevent_class,
+            mouseEventWithType: 1u64,   // NSEventTypeLeftMouseDown = 1
+            location: local_point,
+            modifierFlags: 0u64,
+            timestamp: 0f64,
+            windowNumber: win_num,
+            context: std::ptr::null_mut::<AnyObject>(),
+            eventNumber: 0isize,
+            clickCount: 1isize,
+            pressure: 1.0f32,
+        ];
 
         // ── 6. Begin dragging session ─────────────────────────────────────
         let _session: *mut AnyObject = msg_send![
             &*content_view,
             beginDraggingSessionWithItems: &*items,
-            event: current_event,
+            event: drag_event,
             source: &*drag_source,
         ];
 
@@ -185,8 +219,10 @@ pub fn start_drag(ctx: DragContext, ns_window: *mut c_void) -> Result<DragResult
             }
         }
 
-        // ── 8. Clean up temp file ─────────────────────────────────────────
-        let _ = std::fs::remove_file(&temp_path);
+        // ── 8. Clean up temp file (only if we created it) ──────────────────
+        if owned_temp {
+            let _ = std::fs::remove_file(&temp_path);
+        }
 
         let final_result = DRAG_RESULT
             .lock()

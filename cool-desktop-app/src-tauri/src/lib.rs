@@ -36,6 +36,7 @@ pub fn run() {
             batch_exec,
             get_remote_metrics_cmd,
             start_file_drag,
+            get_current_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

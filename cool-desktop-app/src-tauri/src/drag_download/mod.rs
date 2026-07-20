@@ -8,7 +8,10 @@ pub struct DragContext {
     pub file_name: String,
     /// File size in bytes (from ls -la), used for the drag ghost badge
     pub file_size: u64,
-    /// Pre-downloaded file content — ready to serve when OS requests it
+    /// Pre-downloaded temp file path. When set, platform code uses this
+    /// instead of writing in-memory data — eliminates second memory copy.
+    pub temp_file_path: Option<std::path::PathBuf>,
+    /// In-memory fallback (used by Windows IStream, or small files).
     pub file_data: Vec<u8>,
 }
 

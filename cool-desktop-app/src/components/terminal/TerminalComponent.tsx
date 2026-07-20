@@ -33,6 +33,10 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
   onResizeRef.current = onResize;
   isActiveRef.current = isActive;
 
+  // History suggestion state
+  const historyRef = useRef<string[]>([]);
+  const lineBufferRef = useRef('');
+
   useEffect(() => {
     if (!terminalRef.current || xtermRef.current) return;
 
@@ -66,8 +70,98 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
     // Auto focus the terminal
     term.focus();
 
+    // History-based ghost-text suggestion (zsh-autosuggestions style).
+    // We track what the user types locally so we can show a dimmed suggestion
+    // from history. The real input still goes to the SSH backend unchanged.
+    const clearGhost = () => {
+      // Save cursor, move to end of line, erase to EOL, restore cursor
+      term.write('\x1b7\x1b[999C\x1b[K\x1b8');
+    };
+
+    const showGhost = (typed: string) => {
+      if (!typed) return;
+      const history = historyRef.current;
+      // Find the most recent history entry that starts with the typed text
+      const match = [...history].reverse().find(
+        (h) => h.startsWith(typed) && h.length > typed.length
+      );
+      if (!match) return;
+      const ghost = match.slice(typed.length);
+      // Save cursor → write dimmed ghost → restore cursor
+      term.write(`\x1b7\x1b[2m${ghost}\x1b[0m\x1b8`);
+    };
+
     term.onData((data) => {
+      const code = data.charCodeAt(0);
+
+      // Enter (CR) - save command to history, clear ghost, reset buffer
+      if (data === '\r') {
+        clearGhost();
+        const cmd = lineBufferRef.current.trim();
+        if (cmd && (historyRef.current.length === 0 || historyRef.current[historyRef.current.length - 1] !== cmd)) {
+          historyRef.current.push(cmd);
+          // Keep at most 500 entries
+          if (historyRef.current.length > 500) historyRef.current.shift();
+        }
+        lineBufferRef.current = '';
+        onDataRef.current?.(data);
+        return;
+      }
+
+      // Arrow Right or End - accept ghost suggestion
+      if (data === '\x1b[C' || data === '\x1b[F') {
+        const typed = lineBufferRef.current;
+        const history = historyRef.current;
+        const match = [...history].reverse().find(
+          (h) => h.startsWith(typed) && h.length > typed.length
+        );
+        if (match) {
+          const completion = match.slice(typed.length);
+          clearGhost();
+          lineBufferRef.current = match;
+          // Write completion text to terminal and send to backend
+          term.write(completion);
+          onDataRef.current?.(completion);
+          return;
+        }
+        // No suggestion - pass through normally
+        onDataRef.current?.(data);
+        return;
+      }
+
+      // Backspace - update buffer and refresh ghost
+      if (data === '\x7f' || data === '\b') {
+        if (lineBufferRef.current.length > 0) {
+          lineBufferRef.current = lineBufferRef.current.slice(0, -1);
+        }
+        clearGhost();
+        onDataRef.current?.(data);
+        // Small delay to let the terminal render backspace before redrawing ghost
+        setTimeout(() => showGhost(lineBufferRef.current), 10);
+        return;
+      }
+
+      // Ctrl+C or Ctrl+U - reset buffer
+      if (data === '\x03' || data === '\x15') {
+        clearGhost();
+        lineBufferRef.current = '';
+        onDataRef.current?.(data);
+        return;
+      }
+
+      // Any other escape sequence (arrow up/down, ctrl+keys) - clear ghost, reset buffer
+      if (code === 0x1b || code < 0x20) {
+        clearGhost();
+        lineBufferRef.current = '';
+        onDataRef.current?.(data);
+        return;
+      }
+
+      // Printable character - append to buffer and update ghost
+      lineBufferRef.current += data;
+      clearGhost();
       onDataRef.current?.(data);
+      setTimeout(() => showGhost(lineBufferRef.current), 10);
     });
 
     term.onResize(({ cols, rows }) => {
@@ -134,9 +228,10 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
     // Only tell the backend to flush buffered output once the listener is
     // actually registered — otherwise the initial shell prompt (emitted right
     // after the shell opens) races ahead of this listener and is lost.
-    unlisten.then(() => {
-      terminalReady(sessionId).catch((err) =>
-        console.error('Failed to signal terminal ready:', err)
+    unlisten.then(async () => {
+      // Signal ready to flush buffered output
+      await terminalReady(sessionId).catch((err) =>
+        console.error('Failed to mark terminal ready:', err)
       );
     });
 

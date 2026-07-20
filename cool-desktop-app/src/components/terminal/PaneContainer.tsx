@@ -214,6 +214,9 @@ const PaneContainer: React.FC<PaneContainerProps> = ({ paneId }) => {
           backgroundColor: colors.tabBarBg,
           minHeight: '40px',
           flexShrink: 0,
+          flexWrap: 'nowrap',
+          overflowX: 'auto',
+          overflowY: 'hidden',
         }}
       >
         {pane.tabs.map((tab) => (

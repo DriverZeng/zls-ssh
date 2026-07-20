@@ -1,4 +1,4 @@
-use tauri::State;
+use tauri::{Emitter, State};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -169,14 +169,17 @@ pub async fn write_remote_file(
     session_id: String,
     path: String,
     content: String,
+    #[allow(non_snake_case)]
+    append: Option<bool>,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<(), String> {
     let ssh_manager = {
         let app_state = state.lock().await;
         Arc::clone(&app_state.ssh_manager)
     };
+    let is_append = append.unwrap_or(false);
     ssh_manager
-        .write_file(&session_id, &path, &content)
+        .write_file_chunk_sftp(&session_id, &path, &content, is_append)
         .await
         .map_err(|e| e.to_string())
 }
@@ -246,6 +249,21 @@ pub async fn get_remote_metrics_cmd(
 }
 
 #[tauri::command]
+pub async fn get_current_dir(
+    session_id: String,
+    state: State<'_, Arc<Mutex<AppState>>>,
+) -> Result<String, String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+    ssh_manager
+        .get_current_dir(&session_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn start_file_drag(
     session_id: String,
     file_path: String,
@@ -253,35 +271,78 @@ pub async fn start_file_drag(
     file_size: u64,
     state: State<'_, Arc<Mutex<AppState>>>,
     window: tauri::Window,
+    app_handle: tauri::AppHandle,
 ) -> Result<String, String> {
+    use crate::sftp::types::TransferProgress;
+
     let ssh_manager = {
         let app_state = state.lock().await;
         Arc::clone(&app_state.ssh_manager)
     };
 
-    // Pre-download the file data before starting the native drag.
-    // This avoids async bridging inside COM callbacks / ObjC delegate methods.
-    let file_data = ssh_manager
-        .read_file_bytes(&session_id, &file_path)
+    // Phase 1: Stream download to temp file (single SFTP session).
+    let mut temp_path = std::env::temp_dir();
+    temp_path.push(&file_name);
+
+    let start_time = std::time::Instant::now();
+    let session_id_clone = session_id.clone();
+    let file_name_clone = file_name.clone();
+    let app_handle_ref = app_handle.clone();
+
+    ssh_manager
+        .download_to_path(
+            &session_id,
+            &file_path,
+            &temp_path,
+            file_size,
+            move |transferred, total| {
+                let elapsed = start_time.elapsed().as_secs_f64();
+                let speed_mbps = if elapsed > 0.0 {
+                    (transferred as f64 / 1_048_576.0) / elapsed
+                } else {
+                    0.0
+                };
+                let completed = transferred >= total;
+                let progress = TransferProgress {
+                    transfer_id: session_id_clone.clone(),
+                    file_name: file_name_clone.clone(),
+                    bytes_transferred: transferred,
+                    total_bytes: total,
+                    completed,
+                    speed_mbps,
+                };
+                let _ = app_handle_ref.emit(
+                    &format!("download-progress-{}", session_id_clone),
+                    &progress,
+                );
+            },
+        )
         .await
         .map_err(|e| e.to_string())?;
 
     let ctx = crate::drag_download::DragContext {
-        remote_path: file_path,
-        file_name,
+        remote_path: file_path.clone(),
+        file_name: file_name.clone(),
         file_size,
-        file_data,
+        temp_file_path: Some(temp_path.clone()),
+        file_data: Vec::new(),
     };
 
-    // Run the native drag on a blocking thread — DoDragDrop / NSDraggingSession
-    // are modal and block until the user drops or cancels.
-    // We use usize for raw pointer values because *mut c_void is not Send.
+    // Phase 2: Native drag on platform-appropriate thread.
     #[cfg(target_os = "macos")]
     let result = {
-        let ns_window_ptr = window.ns_window().map_err(|e| e.to_string())? as usize;
-        tokio::task::spawn_blocking(move || {
-            crate::drag_download::start_native_file_drag_macos(ctx, ns_window_ptr)
-        })
+        let ns_window_raw = window.ns_window().map_err(|e| e.to_string())? as usize;
+        // macOS NSDraggingSession MUST run on the main thread.
+        // Use a oneshot channel to bridge the result back.
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app_handle
+            .run_on_main_thread(move || {
+                let drag_result =
+                    crate::drag_download::start_native_file_drag_macos(ctx, ns_window_raw);
+                let _ = tx.send(drag_result);
+            })
+            .map_err(|e| format!("run_on_main_thread failed: {}", e))?;
+        rx.await.map_err(|e| format!("drag result recv failed: {}", e))?
     };
 
     #[cfg(target_os = "windows")]
@@ -290,18 +351,28 @@ pub async fn start_file_drag(
         tokio::task::spawn_blocking(move || {
             crate::drag_download::start_native_file_drag_windows(ctx, hwnd_val)
         })
+        .await
+        .map_err(|e| format!("spawn_blocking failed: {}", e))?
     };
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let result: Result<Result<crate::drag_download::DragResult, String>, _> =
-        Err(tokio::task::JoinError::from_panic("unsupported platform", ""));
+    let result: Result<crate::drag_download::DragResult, String> =
+        Err("Unsupported platform".into());
 
-    let result = result
-        .await
-        .map_err(|e| format!("spawn_blocking failed: {}", e))?
-        .map_err(|e| e.to_string())?;
+    // Only clean up temp file if the user CANCELLED the drag.
+    // If delivered, Finder still needs the file — deleting it now
+    // causes error -43 "file not found".
+    match &result {
+        Ok(crate::drag_download::DragResult::Cancelled) => {
+            let _ = std::fs::remove_file(&temp_path);
+        }
+        Err(_) => {
+            let _ = std::fs::remove_file(&temp_path);
+        }
+        _ => {} // Delivered: keep temp file for Finder
+    }
 
-    match result {
+    match result? {
         crate::drag_download::DragResult::Delivered => Ok("delivered".into()),
         crate::drag_download::DragResult::Cancelled => Ok("cancelled".into()),
     }

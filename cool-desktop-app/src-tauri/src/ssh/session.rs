@@ -2,6 +2,7 @@ use russh::client::{self, Handle, Handler};
 use russh::*;
 use russh_keys::key;
 use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tauri::Emitter;
 
@@ -28,7 +29,7 @@ pub struct SshSession {
     jump_handles: Vec<Handle<ClientHandler>>,
 }
 
-struct ClientHandler;
+pub struct ClientHandler;
 
 #[async_trait::async_trait]
 impl Handler for ClientHandler {
@@ -204,10 +205,11 @@ impl SshSession {
             println!("Starting channel handler for session {}", session_id);
             let mut channel = channel;
 
-            // Buffer output until the frontend signals it has registered its
-            // listener (SessionControl::Ready). Emitting before then would drop
-            // early output such as the first shell prompt.
             let mut ready = false;
+            // Eat all output (login banner etc.) until first shell prompt
+            let mut waiting_for_prompt = true;
+            // Eat PTY echo of injected command until next clean prompt
+            let mut filtering_echo = false;
             let mut pending: Vec<u8> = Vec::new();
 
             let emit = |data: &[u8]| {
@@ -233,10 +235,8 @@ impl SshSession {
                             Some(SessionControl::Ready) => {
                                 if !ready {
                                     ready = true;
-                                    if !pending.is_empty() {
-                                        emit(&pending);
-                                        pending.clear();
-                                    }
+                                    // Discard buffered output - wait for clean prompt instead
+                                    pending.clear();
                                 }
                             }
                             None => {
@@ -249,17 +249,44 @@ impl SshSession {
                     msg = channel.wait() => {
                         match msg {
                             Some(ChannelMsg::Data { ref data }) => {
-                                if ready {
-                                    emit(data);
-                                } else {
+                                if !ready {
                                     pending.extend_from_slice(data);
+                                } else if waiting_for_prompt {
+                                    // Eat login banner until first shell prompt
+                                    let text = String::from_utf8_lossy(data);
+                                    if text.contains("# ") || text.contains("$ ") {
+                                        waiting_for_prompt = false;
+                                        filtering_echo = true;
+                                        let cmd = b"export PROMPT_COMMAND='printf \"\\033]777;pwd;%s\\033\\\\\" \"$PWD\"' 2>/dev/null; precmd(){ printf \"\\033]777;pwd;%s\\033\\\\\" \"$PWD\";} 2>/dev/null\n";
+                                        let _ = channel.data(&cmd[..]).await;
+                                    }
+                                    // Don't emit - swallows login banner and first prompt
+                                } else if filtering_echo {
+                                    // Eat PTY echo of injected command.
+                                    // The next prompt chunk may contain both the command echo AND
+                                    // the new prompt in one buffer, so find the last \r\n and
+                                    // emit only the prompt portion after it.
+                                    let text = String::from_utf8_lossy(data);
+                                    if text.contains("# ") || text.contains("$ ") {
+                                        filtering_echo = false;
+                                        let bytes: &[u8] = data;
+                                        let start = bytes.windows(2)
+                                            .rposition(|w| w == b"\r\n")
+                                            .map(|i| i + 2)
+                                            .or_else(|| {
+                                                bytes.iter().rposition(|&b| b == b'\n').map(|i| i + 1)
+                                            })
+                                            .unwrap_or(0);
+                                        emit(&bytes[start..]);
+                                    }
+                                    // Otherwise discard - it's the echo of injected command
+                                } else {
+                                    emit(data);
                                 }
                             }
                             Some(ChannelMsg::ExtendedData { ref data, .. }) => {
-                                if ready {
+                                if ready && !waiting_for_prompt && !filtering_echo {
                                     emit(data);
-                                } else {
-                                    pending.extend_from_slice(data);
                                 }
                             }
                             Some(ChannelMsg::Eof) => {
@@ -319,6 +346,8 @@ impl SshSession {
         }
     }
 
+    /// Set up CWD tracking hook. Send the command while output is still buffered,
+    /// so the login banner and command setup are never displayed.
     pub async fn disconnect(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         // Dropping the control sender ends the channel-handler task, which
         // owns and drops the channel.
@@ -496,11 +525,119 @@ impl SshSession {
         Ok(STANDARD.encode(&output))
     }
 
-    /// Write `content_base64` (base64-encoded bytes) to a remote file at `path`.
-    /// Returns an error carrying stderr if the remote command exits non-zero
-    /// (e.g. permission denied).
-    pub async fn write_file(&self, path: &str, content_base64: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let command = build_write_command(path, content_base64);
+    /// Run `pwd` and return the current working directory path.
+    pub async fn get_current_dir(&self) -> Result<String, Box<dyn std::error::Error>> {
+        let output = self.exec_command("pwd").await?;
+        let dir = String::from_utf8_lossy(&output).trim().to_string();
+        Ok(dir)
+    }
+
+    pub(crate) async fn read_file_bytes(&self, path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        // Use cat with proper path quoting to handle special characters.
+        let quoted_path = shell_quote(path);
+        let command = format!("cat {}", quoted_path);
+        println!("Reading file: {}", command);
+        let output = self.exec_command(&command).await?;
+        Ok(output)
+    }
+
+    // ── SFTP helpers ───────────────────────────────────────────────────────
+
+    /// Create a fresh SFTP session over a new SSH channel.
+    /// The caller should reuse it for the duration of a single transfer.
+    pub async fn create_sftp_session(
+        &self,
+    ) -> Result<russh_sftp::client::SftpSession, Box<dyn std::error::Error>> {
+        crate::sftp::create_sftp_session(
+            self.handle.as_ref().ok_or("Session not connected")?,
+        )
+        .await
+    }
+
+    /// Read a chunk of a remote file via SFTP, starting at `offset` bytes.
+    /// Returns at most `size` bytes (fewer if EOF is hit).
+    pub async fn read_file_chunked(
+        &self,
+        path: &str,
+        offset: u64,
+        size: usize,
+    ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        use tokio::io::AsyncSeekExt;
+        use tokio::io::AsyncReadExt;
+
+        let sftp = self.create_sftp_session().await?;
+        let mut file = sftp.open(path).await?;
+
+        // Seek to offset
+        file.seek(std::io::SeekFrom::Start(offset)).await?;
+
+        let mut buf = vec![0u8; size];
+        let n = file.read(&mut buf).await?;
+        buf.truncate(n);
+
+        file.shutdown().await?;
+        Ok(buf)
+    }
+
+    /// Stream a remote file to a local path using a single SFTP session.
+    /// Calls `on_chunk(bytes_written, total)` for progress after each chunk.
+    pub async fn download_to_path<F>(
+        &self,
+        remote_path: &str,
+        local_path: &std::path::Path,
+        total_size: u64,
+        mut on_chunk: F,
+    ) -> Result<(), Box<dyn std::error::Error>>
+    where
+        F: FnMut(u64, u64),
+    {
+        use tokio::io::AsyncReadExt;
+
+        let chunk_size: usize = 1024 * 1024; // 1 MB
+
+        let sftp = self.create_sftp_session().await?;
+        let mut remote_file = sftp.open(remote_path).await?;
+        let mut local_file = tokio::fs::File::create(local_path).await?;
+
+        let mut buf = vec![0u8; chunk_size];
+        let mut transferred: u64 = 0;
+
+        loop {
+            let n = remote_file.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            tokio::io::AsyncWriteExt::write_all(&mut local_file, &buf[..n]).await?;
+            transferred += n as u64;
+            on_chunk(transferred, total_size);
+        }
+
+        remote_file.shutdown().await?;
+        Ok(())
+    }
+
+    /// Write a chunk (base64-encoded) to a remote file via shell append.
+    /// On the first chunk (`append == false`), the file is truncated.
+    /// Subsequent chunks use `>>` (append) mode.
+    pub async fn write_file_chunk(
+        &self,
+        path: &str,
+        content_base64: &str,
+        append: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let command = if append {
+            format!(
+                "printf '%s' '{}' | base64 -d >> {}",
+                content_base64,
+                resolve_path(path),
+            )
+        } else {
+            format!(
+                "printf '%s' '{}' | base64 -d > {}",
+                content_base64,
+                resolve_path(path),
+            )
+        };
         let result = self.exec_command_result(&command).await?;
         if result.exit_code != 0 {
             let msg = if result.stderr.trim().is_empty() {
@@ -513,19 +650,43 @@ impl SshSession {
         Ok(())
     }
 
-    pub(crate) async fn read_file_bytes(&self, path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        // Use cat with proper path quoting to handle special characters.
-        // Removed the separate "test -f" pre-check because:
-        // 1. It required an extra SSH round-trip (slow).
-        // 2. On Windows builds, ExitStatus could arrive before Data in the
-        //    exec channel, causing the check to report false negatives.
-        // 3. `cat` on a missing file already produces a descriptive stderr
-        //    message that we surface to the user.
-        let quoted_path = shell_quote(path);
-        let command = format!("cat {}", quoted_path);
-        println!("Reading file: {}", command);
-        let output = self.exec_command(&command).await?;
-        Ok(output)
+    /// Write a base64-encoded chunk to a remote file via SFTP.
+    /// Decodes base64 in Rust (not shell) and writes via SFTP protocol,
+    /// avoiding PTY allocation entirely. This is the preferred method for
+    /// chunked uploads.
+    pub async fn write_file_chunk_sftp(
+        &self,
+        path: &str,
+        content_base64: &str,
+        append: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        use russh_sftp::protocol::OpenFlags;
+        use tokio::io::AsyncWriteExt;
+
+        let decoded = STANDARD
+            .decode(content_base64)
+            .map_err(|e| format!("base64 decode failed: {}", e))?;
+
+        let sftp = self.create_sftp_session().await?;
+
+        let mut file = if append {
+            sftp.open_with_flags(
+                path,
+                OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::APPEND,
+            )
+            .await?
+        } else {
+            sftp.open_with_flags(
+                path,
+                OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
+            )
+            .await?
+        };
+
+        file.write_all(&decoded).await?;
+        file.shutdown().await?;
+        Ok(())
     }
 
     /// Run a command over a fresh channel and collect its stdout/stderr bytes.
@@ -664,16 +825,25 @@ impl ArchiveKind {
     }
 }
 
+/// Resolve a path for use in a shell redirect target. Handles `~` by
+/// substituting `$HOME` (shell-expanded outside single quotes) and
+/// `~user` by substituting the home directory prefix.
+fn resolve_path(s: &str) -> String {
+    if s == "~" {
+        return "$HOME".into();
+    }
+    if s.starts_with("~/") {
+        return format!("$HOME/{}", shell_quote(&s[2..]).trim_matches('\''));
+    }
+    // For paths like ~otheruser/…, we can't easily expand without
+    // `eval`, so shell-quote and let the remote shell handle it
+    // via a PTY (which the exec channel provides).
+    shell_quote(s)
+}
+
 /// Single-quote a path for safe use in a remote shell command.
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-/// Build the shell command that writes `content_base64` (a base64-encoded
-/// payload) to `path`. base64 contains only [A-Za-z0-9+/=], so it is safe to
-/// embed in single quotes; the path is shell-quoted separately.
-fn build_write_command(path: &str, content_base64: &str) -> String {
-    format!("printf '%s' '{}' | base64 -d > {}", content_base64, shell_quote(path))
 }
 
 /// Parse `tar -tvf` output into archive entries.
@@ -760,14 +930,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_write_command_quotes_path_and_pipes_base64() {
-        let cmd = build_write_command("/tmp/a b.txt", "aGVsbG8=");
-        assert_eq!(cmd, "printf '%s' 'aGVsbG8=' | base64 -d > '/tmp/a b.txt'");
+    fn resolve_path_expands_tilde() {
+        assert_eq!(resolve_path("~"), "$HOME");
     }
 
     #[test]
-    fn build_write_command_escapes_single_quote_in_path() {
-        let cmd = build_write_command("/tmp/it's.txt", "eA==");
-        assert_eq!(cmd, "printf '%s' 'eA==' | base64 -d > '/tmp/it'\\''s.txt'");
+    fn resolve_path_expands_tilde_slash() {
+        assert_eq!(resolve_path("~/my file.txt"), "$HOME/my file.txt");
+    }
+
+    #[test]
+    fn resolve_path_absolute_unchanged() {
+        assert_eq!(resolve_path("/tmp/a b.txt"), "'/tmp/a b.txt'");
     }
 }
