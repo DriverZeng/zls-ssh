@@ -1,6 +1,56 @@
 import React, { useState, useRef } from 'react';
 import { useSessionStore } from '../../stores/sessionStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 import { invoke } from '@tauri-apps/api/core';
+
+// 主题颜色配置
+const THEME_COLORS = {
+  default: {
+    tabBarBg: '#1A1E1B',
+    activeTabBg: '#2A2F2B',
+    inactiveTabBg: '#1F2421',
+    activeTabText: '#F7F4EF',
+    inactiveTabText: '#8A8F8B',
+    border: '#58a6ff',
+    borderSecondary: '#2A2F2B',
+  },
+  gryffindor: {
+    tabBarBg: '#2A1515',
+    activeTabBg: '#3D1F1F',
+    inactiveTabBg: '#2F1818',
+    activeTabText: '#FFD700',
+    inactiveTabText: '#B8968C',
+    border: '#d41a2c',
+    borderSecondary: '#3D1F1F',
+  },
+  ravenclaw: {
+    tabBarBg: '#0A1428',
+    activeTabBg: '#152540',
+    inactiveTabBg: '#0F1A30',
+    activeTabText: '#C4A960',
+    inactiveTabText: '#7A8FA8',
+    border: '#0d2a5c',
+    borderSecondary: '#152540',
+  },
+  hufflepuff: {
+    tabBarBg: '#2A2310',
+    activeTabBg: '#3D3418',
+    inactiveTabBg: '#2F2814',
+    activeTabText: '#FFC706',
+    inactiveTabText: '#A89968',
+    border: '#ffc706',
+    borderSecondary: '#3D3418',
+  },
+  slytherin: {
+    tabBarBg: '#0F1F15',
+    activeTabBg: '#1A2F20',
+    inactiveTabBg: '#14241A',
+    activeTabText: '#AAAAAA',
+    inactiveTabText: '#7A8A7F',
+    border: '#1a592c',
+    borderSecondary: '#1A2F20',
+  },
+};
 
 interface PaneContainerProps {
   paneId: string;
@@ -17,10 +67,14 @@ const PaneContainer: React.FC<PaneContainerProps> = ({ paneId }) => {
   const setDraggingTab = useSessionStore((state) => state.setDraggingTab);
   const draggingTabId = useSessionStore((state) => state.draggingTabId);
   const moveTabBetweenPanes = useSessionStore((state) => state.moveTabBetweenPanes);
+  const theme = useSettingsStore((state) => state.theme);
 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; tabId?: string } | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // 获取当前主题的颜色
+  const colors = THEME_COLORS[theme.preset] || THEME_COLORS.default;
 
   if (!pane) {
     return <div>Pane not found: {paneId}</div>;
@@ -156,8 +210,8 @@ const PaneContainer: React.FC<PaneContainerProps> = ({ paneId }) => {
           alignItems: 'center',
           gap: '4px',
           padding: '8px',
-          borderBottom: '1px solid #E7E1D7',
-          backgroundColor: isActive ? '#F7F4EF' : '#FBF9F5',
+          borderBottom: `1px solid ${colors.borderSecondary}`,
+          backgroundColor: colors.tabBarBg,
           minHeight: '40px',
           flexShrink: 0,
         }}
@@ -175,25 +229,29 @@ const PaneContainer: React.FC<PaneContainerProps> = ({ paneId }) => {
               alignItems: 'center',
               gap: '8px',
               padding: '6px 12px',
-              backgroundColor: tab.tabId === pane.activeTabId ? '#FFFFFF' : '#F7F4EF',
-              border: tab.tabId === pane.activeTabId ? '1px solid #C4612F' : '1px solid #E7E1D7',
+              backgroundColor: tab.tabId === pane.activeTabId ? colors.activeTabBg : colors.inactiveTabBg,
+              border: tab.tabId === pane.activeTabId ? `1px solid ${colors.border}` : `1px solid ${colors.borderSecondary}`,
               borderRadius: '6px',
               cursor: 'pointer',
               fontSize: '13px',
               fontFamily: 'Inter, sans-serif',
               fontWeight: tab.tabId === pane.activeTabId ? 500 : 400,
-              color: tab.tabId === pane.activeTabId ? '#1F2421' : '#5C635D',
+              color: tab.tabId === pane.activeTabId ? colors.activeTabText : colors.inactiveTabText,
               transition: 'all 0.2s',
               userSelect: 'none',
             }}
             onMouseEnter={(e) => {
               if (tab.tabId !== pane.activeTabId) {
-                (e.currentTarget as HTMLDivElement).style.backgroundColor = '#FFFFFF';
+                (e.currentTarget as HTMLDivElement).style.backgroundColor = colors.activeTabBg;
+                (e.currentTarget as HTMLDivElement).style.color = colors.activeTabText;
+                (e.currentTarget as HTMLDivElement).style.opacity = '0.8';
               }
             }}
             onMouseLeave={(e) => {
               if (tab.tabId !== pane.activeTabId) {
-                (e.currentTarget as HTMLDivElement).style.backgroundColor = '#F7F4EF';
+                (e.currentTarget as HTMLDivElement).style.backgroundColor = colors.inactiveTabBg;
+                (e.currentTarget as HTMLDivElement).style.color = colors.inactiveTabText;
+                (e.currentTarget as HTMLDivElement).style.opacity = '1';
               }
             }}
           >
@@ -210,15 +268,18 @@ const PaneContainer: React.FC<PaneContainerProps> = ({ paneId }) => {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#5C635D',
+                color: tab.tabId === pane.activeTabId ? colors.activeTabText : colors.inactiveTabText,
                 fontSize: '16px',
                 lineHeight: 1,
+                opacity: 0.7,
               }}
               onMouseEnter={(e) => {
-                (e.target as HTMLButtonElement).style.color = '#C4612F';
+                (e.target as HTMLButtonElement).style.color = colors.border;
+                (e.target as HTMLButtonElement).style.opacity = '1';
               }}
               onMouseLeave={(e) => {
-                (e.target as HTMLButtonElement).style.color = '#5C635D';
+                (e.target as HTMLButtonElement).style.color = tab.tabId === pane.activeTabId ? colors.activeTabText : colors.inactiveTabText;
+                (e.target as HTMLButtonElement).style.opacity = '0.7';
               }}
             >
               ×

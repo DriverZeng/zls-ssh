@@ -464,27 +464,17 @@ impl SshSession {
     }
 
     async fn read_file_bytes(&self, path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        // Use cat with proper path quoting to handle special characters
+        // Use cat with proper path quoting to handle special characters.
+        // Removed the separate "test -f" pre-check because:
+        // 1. It required an extra SSH round-trip (slow).
+        // 2. On Windows builds, ExitStatus could arrive before Data in the
+        //    exec channel, causing the check to report false negatives.
+        // 3. `cat` on a missing file already produces a descriptive stderr
+        //    message that we surface to the user.
         let quoted_path = shell_quote(path);
-        // Check if file exists first (works on both Unix and Windows)
-        let check_command = if cfg!(windows) {
-            format!("if exist {} (echo exists) else (echo not_found)", quoted_path)
-        } else {
-            format!("test -f {} && echo exists || echo not_found", quoted_path)
-        };
-
-        let check_output = self.exec_command(&check_command).await?;
-        let check_result = String::from_utf8_lossy(&check_output).trim().to_string();
-
-        if check_result != "exists" {
-            return Err(format!("File does not exist: {}", path).into());
-        }
-
-        // File exists, read it (empty files are valid)
         let command = format!("cat {}", quoted_path);
         println!("Reading file: {}", command);
         let output = self.exec_command(&command).await?;
-        // Return empty vec for empty files - this is valid
         Ok(output)
     }
 
@@ -496,12 +486,16 @@ impl SshSession {
 
         let mut output = Vec::new();
         let mut stderr_output = Vec::new();
+        let mut exit_code: i32 = 0;
         loop {
             match channel.wait().await {
                 Some(msg) => match msg {
                     ChannelMsg::Data { ref data } => output.extend_from_slice(data),
                     ChannelMsg::ExtendedData { ref data, .. } => stderr_output.extend_from_slice(data),
-                    ChannelMsg::Eof | ChannelMsg::ExitStatus { .. } => break,
+                    // Record exit status but DON'T break — Data messages may still
+                    // be in-flight. Only Eof reliably signals that all output is done.
+                    ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
+                    ChannelMsg::Eof => break,
                     _ => {}
                 }
                 None => break,
@@ -512,6 +506,12 @@ impl SshSession {
         if output.is_empty() && !stderr_output.is_empty() {
             let err_msg = String::from_utf8_lossy(&stderr_output);
             return Err(format!("Command failed: {}", err_msg.trim()).into());
+        }
+
+        // If exit code is non-zero and there's no stdout, check stderr for error message
+        if exit_code != 0 && output.is_empty() && !stderr_output.is_empty() {
+            let err_msg = String::from_utf8_lossy(&stderr_output);
+            return Err(format!("{}", err_msg.trim()).into());
         }
 
         Ok(output)

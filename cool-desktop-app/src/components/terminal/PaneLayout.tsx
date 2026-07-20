@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { useSessionStore, type LayoutNode } from '../../stores/sessionStore';
 import PaneContainer from './PaneContainer';
+import { Icon } from '../common/Icon';
+import { motion } from 'framer-motion';
 
 interface PaneLayoutProps {
   node: LayoutNode;
@@ -113,20 +115,55 @@ const PaneLayout: React.FC = () => {
 
   if (!layout) {
     return (
-      <div
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
         style={{
-          width: '100%',
-          height: '100%',
           display: 'flex',
+          flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          color: '#5C635D',
-          fontFamily: 'Inter, sans-serif',
+          height: '100%',
+          color: 'var(--text-secondary)',
           fontSize: '14px',
+          gap: '20px'
         }}
       >
-        No active sessions. Connect to a server to get started.
-      </div>
+        <div
+          style={{
+            width: '96px',
+            height: '96px',
+            borderRadius: '50%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            border: '1px solid var(--accent-color)',
+            background: 'radial-gradient(circle, rgba(0,240,255,0.08), transparent)',
+            color: 'var(--accent-color)',
+            boxShadow: '0 0 30px var(--glow-accent)',
+          }}
+        >
+          <Icon name="VscTerminal" size={44} />
+        </div>
+        <div
+          className="gradient-text"
+          style={{
+            fontFamily: 'var(--font-display)',
+            fontSize: '20px',
+            fontWeight: 700,
+            letterSpacing: '2px',
+          }}
+        >
+          NO ACTIVE SESSION
+        </div>
+        <div style={{ fontFamily: 'var(--font-hud)', letterSpacing: '1px' }}>
+          Create a new SSH session to get started
+        </div>
+        <div style={{ fontSize: '12px', color: 'var(--text-secondary)', opacity: 0.7 }}>
+          Click the + button in the Sessions panel
+        </div>
+      </motion.div>
     );
   }
 

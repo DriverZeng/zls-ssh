@@ -28,8 +28,10 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
   // re-render, wiping the screen and looking like a disconnect.)
   const onDataRef = useRef(onData);
   const onResizeRef = useRef(onResize);
+  const isActiveRef = useRef(isActive);
   onDataRef.current = onData;
   onResizeRef.current = onResize;
+  isActiveRef.current = isActive;
 
   useEffect(() => {
     if (!terminalRef.current || xtermRef.current) return;
@@ -77,7 +79,12 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
       const el = terminalRef.current;
       if (!el || el.offsetWidth === 0 || el.offsetHeight === 0) return;
       fitAddon.fit();
-      onResizeRef.current?.(term.cols, term.rows);
+      // Only propagate resize to SSH backend for the active (visible) terminal.
+      // Hidden terminals fit for local rendering correctness but shouldn't send
+      // resize commands to the remote PTY.
+      if (isActiveRef.current) {
+        onResizeRef.current?.(term.cols, term.rows);
+      }
     };
 
     window.addEventListener('resize', handleResize);
@@ -140,11 +147,16 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
 
   // Focus terminal when it becomes active and trigger fit to fix Windows display issues
   useEffect(() => {
-    if (isActive && xtermRef.current && fitAddonRef.current) {
+    if (isActive && xtermRef.current && fitAddonRef.current && terminalRef.current) {
       setTimeout(() => {
         const term = xtermRef.current;
         const fitAddon = fitAddonRef.current;
-        if (term && fitAddon) {
+        const element = terminalRef.current;
+        if (term && fitAddon && element) {
+          // Skip fit when container has no dimensions (0×0) to prevent cols/rows corruption
+          if (element.offsetWidth === 0 || element.offsetHeight === 0) {
+            return;
+          }
           // Force fit to recalculate dimensions - fixes display corruption on Windows
           fitAddon.fit();
           term.focus();
@@ -164,13 +176,16 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (entry.isIntersecting && isActive) {
-            // Terminal is visible and active - refit and focus to fix Windows display corruption
+          if (entry.isIntersecting) {
+            // Terminal is visible - refit to fix display corruption on Windows.
+            // Focus only when this terminal is the active tab.
             setTimeout(() => {
               // Skip refit when the container has no dimensions
               if (element.offsetWidth === 0 || element.offsetHeight === 0) return;
               fitAddon.fit();
-              term.focus();
+              if (isActiveRef.current) {
+                term.focus();
+              }
             }, 50);
           }
         });

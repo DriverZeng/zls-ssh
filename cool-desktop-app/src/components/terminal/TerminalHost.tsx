@@ -86,8 +86,11 @@ export const TerminalHost: React.FC<{ hidden: boolean }> = ({ hidden }) => {
 
   return (
     <div style={{ width: '100%', height: '100%', display: hidden ? 'none' : 'block' }}>
-      {/* 隐藏容器：保持后台终端挂载（SSH 保持活跃） */}
-      <div ref={holderRef} style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden' }} />
+      {/* 隐藏容器：保持后台终端挂载（SSH 保持活跃）。
+          使用非零尺寸 + visibility:hidden 替代 width:0/height:0。
+          避免 xterm.js 在 0 列宽的终端缓冲区中写入数据，
+          导致每个字符都换行 → 回到前台后提示符变成竖排。 */}
+      <div ref={holderRef} style={{ position: 'absolute', left: '-9999px', width: 800, height: 600, visibility: 'hidden', pointerEvents: 'none' }} />
 
       {/* 为每个 session 创建一个持久化的终端，通过 portal 放入稳定容器。
           容器永不改变，所以终端永不卸载。 */}
