@@ -1,25 +1,32 @@
 use windows::core::{HSTRING, HRESULT, Error, implement};
-use windows::Win32::Foundation::{BOOL, S_OK, E_NOTIMPL, DATA_S_SAMEFORMATETC, DV_E_TYMED, DV_E_FORMATETC};
+use windows::Win32::Foundation::{
+    BOOL, S_OK, E_NOTIMPL, DATA_S_SAMEFORMATETC, DV_E_TYMED, DV_E_FORMATETC,
+};
 use windows::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
-    CreateStreamOnHGlobal, IStream, IAdviseSink, IEnumFORMATETC, IEnumSTATDATA,
-    TYMED_HGLOBAL, TYMED_ISTREAM, STGMEDIUM, STGMEDIUM_0,
+    IStream, IAdviseSink, IEnumFORMATETC, IEnumSTATDATA,
+    TYMED_HGLOBAL, TYMED_ISTREAM,
     FORMATETC, DVASPECT_CONTENT,
+};
+use windows::Win32::System::Com::StructuredStorage::{
+    CreateStreamOnHGlobal, STGMEDIUM, STGMEDIUM_0,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{
-    DoDragDrop, IDropSource, IDropSource_Impl,
-    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, RegisterClipboardFormatW,
+    DoDragDrop, IDropSource, IDropSource_Impl, IDataObject, IDataObject_Impl,
+    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
     DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
 };
-use windows::Win32::System::Com::{IDataObject, IDataObject_Impl};
+use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::UI::Shell::{FILEGROUPDESCRIPTORW, FD_PROGRESSUI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{MK_LBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS};
 
 use super::{DragContext, DragResult};
 
+// MK_LBUTTON = 0x0001, MK_RBUTTON = 0x0002 (from winuser.h)
+const MK_LBUTTON: u32 = 0x0001;
+const MK_RBUTTON: u32 = 0x0002;
+
 // Clipboard format IDs (registered at runtime).
-// CLIPFORMAT in windows 0.58 with Win32_System_Ole is u16.
 type CF = u16;
 
 fn file_group_descriptor_format() -> CF {
@@ -111,38 +118,52 @@ impl IDataObject_Impl for DragDataObject_Impl {
         }
     }
 
-    fn GetDataHere(&self, _pformatetc: *const FORMATETC, _pmedium: *mut STGMEDIUM) -> Result<(), Error> {
-        Err(E_NOTIMPL.into())
+    fn GetDataHere(&self, _pformatetc: *const FORMATETC, _pmedium: *mut STGMEDIUM) -> HRESULT {
+        E_NOTIMPL
     }
 
-    fn QueryGetData(&self, pformatetc: *const FORMATETC) -> Result<(), Error> {
+    fn QueryGetData(&self, pformatetc: *const FORMATETC) -> HRESULT {
         let fmt = unsafe { &*pformatetc };
         let cf = fmt.cfFormat;
         if cf == file_group_descriptor_format() || cf == file_contents_format() {
-            Ok(())
+            S_OK
         } else {
-            Err(DV_E_FORMATETC.into())
+            DV_E_FORMATETC
         }
     }
 
-    fn GetCanonicalFormatEtc(&self, _pformatetcin: *const FORMATETC, _pformatetcout: *mut FORMATETC) -> Result<(), Error> {
-        Err(DATA_S_SAMEFORMATETC.into())
+    fn GetCanonicalFormatEtc(
+        &self,
+        _pformatetcin: *const FORMATETC,
+        _pformatetcout: *mut FORMATETC,
+    ) -> HRESULT {
+        DATA_S_SAMEFORMATETC
     }
 
-    fn SetData(&self, _pformatetc: *const FORMATETC, _pmedium: *const STGMEDIUM, _frelease: BOOL) -> Result<(), Error> {
-        Err(E_NOTIMPL.into())
+    fn SetData(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _pmedium: *const STGMEDIUM,
+        _frelease: BOOL,
+    ) -> HRESULT {
+        E_NOTIMPL
     }
 
     fn EnumFormatEtc(&self, _dwdirection: u32) -> Result<IEnumFORMATETC, Error> {
         Err(E_NOTIMPL.into())
     }
 
-    fn DAdvise(&self, _pformatetc: *const FORMATETC, _advf: u32, _padvsink: Option<&IAdviseSink>) -> Result<u32, Error> {
+    fn DAdvise(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _advf: u32,
+        _padvsink: Option<&IAdviseSink>,
+    ) -> Result<u32, Error> {
         Err(E_NOTIMPL.into())
     }
 
-    fn DUnadvise(&self, _dwconnection: u32) -> Result<(), Error> {
-        Err(E_NOTIMPL.into())
+    fn DUnadvise(&self, _dwconnection: u32) -> HRESULT {
+        E_NOTIMPL
     }
 
     fn EnumDAdvise(&self) -> Result<IEnumSTATDATA, Error> {
@@ -156,11 +177,11 @@ impl IDataObject_Impl for DragDataObject_Impl {
 struct DragDropSource;
 
 impl IDropSource_Impl for DragDropSource_Impl {
-    fn QueryContinueDrag(&self, fescapepressed: BOOL, grfkeystate: MODIFIERKEYS_FLAGS) -> HRESULT {
+    fn QueryContinueDrag(&self, fescapepressed: BOOL, grfkeystate: u32) -> HRESULT {
         if fescapepressed.as_bool() {
             return DRAGDROP_S_CANCEL;
         }
-        if (grfkeystate.0 & (MK_LBUTTON.0 | MK_RBUTTON.0)) == 0 {
+        if (grfkeystate & (MK_LBUTTON | MK_RBUTTON)) == 0 {
             return DRAGDROP_S_DROP;
         }
         S_OK
@@ -173,31 +194,28 @@ impl IDropSource_Impl for DragDropSource_Impl {
 
 // ── Public entry point ─────────────────────────────────────────────────────
 
-pub fn start_drag(ctx: DragContext, hwnd: isize) -> Result<DragResult, String> {
+pub fn start_drag(ctx: DragContext, _hwnd: isize) -> Result<DragResult, String> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED)
             .map_err(|e| format!("CoInitializeEx failed: {e}"))?;
-        let result = start_drag_inner(ctx, hwnd);
+
+        let data_obj: IDataObject = DragDataObject {
+            file_data: ctx.file_data,
+            file_name: HSTRING::from(&ctx.file_name),
+            file_size: ctx.file_size,
+        }.into();
+
+        let drop_source: IDropSource = DragDropSource.into();
+
+        let mut effect = DROPEFFECT_NONE;
+        let _ = DoDragDrop(&data_obj, &drop_source, DROPEFFECT_COPY, &mut effect);
+
         CoUninitialize();
-        result
-    }
-}
 
-unsafe fn start_drag_inner(ctx: DragContext, _hwnd: isize) -> Result<DragResult, String> {
-    let data_obj: IDataObject = DragDataObject {
-        file_data: ctx.file_data,
-        file_name: HSTRING::from(&ctx.file_name),
-        file_size: ctx.file_size,
-    }.into();
-
-    let drop_source: IDropSource = DragDropSource.into();
-
-    let mut effect = DROPEFFECT_NONE;
-    let _ = DoDragDrop(&data_obj, &drop_source, DROPEFFECT_COPY, &mut effect);
-
-    if effect == DROPEFFECT_COPY {
-        Ok(DragResult::Delivered)
-    } else {
-        Ok(DragResult::Cancelled)
+        if effect == DROPEFFECT_COPY {
+            Ok(DragResult::Delivered)
+        } else {
+            Ok(DragResult::Cancelled)
+        }
     }
 }
