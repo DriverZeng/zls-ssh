@@ -35,7 +35,9 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
 
   // History suggestion state
   const historyRef = useRef<string[]>([]);
-  const lineBufferRef = useRef('');
+  // Stable refs so the SSH output listener can call these
+  const clearGhostRef = useRef<() => void>(() => {});
+  const showGhostRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (!terminalRef.current || xtermRef.current) return;
@@ -71,97 +73,103 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
     term.focus();
 
     // History-based ghost-text suggestion (zsh-autosuggestions style).
-    // We track what the user types locally so we can show a dimmed suggestion
-    // from history. The real input still goes to the SSH backend unchanged.
+    // We read current line content directly from xterm's buffer so Tab
+    // completion, arrow-key edits, etc. are all reflected correctly.
+
     const clearGhost = () => {
-      // Save cursor, move to end of line, erase to EOL, restore cursor
+      // Save cursor, jump to end of line, erase to EOL, restore cursor
       term.write('\x1b7\x1b[999C\x1b[K\x1b8');
     };
 
-    const showGhost = (typed: string) => {
+    // Read what the user has typed on the current line from xterm's own buffer.
+    // This stays in sync even after Tab completion or in-line editing.
+    const getCurrentLine = (): string => {
+      const buf = term.buffer.active;
+      const row = buf.cursorY + buf.viewportY;
+      const line = buf.getLine(row);
+      if (!line) return '';
+      // Get all cells up to the cursor column
+      let text = '';
+      for (let i = 0; i < buf.cursorX; i++) {
+        const cell = line.getCell(i);
+        if (cell) text += cell.getChars();
+      }
+      // Strip leading prompt characters: everything up to and including the
+      // last occurrence of "# " or "$ " (common shell prompt endings)
+      const hashIdx = text.lastIndexOf('# ');
+      const dollarIdx = text.lastIndexOf('$ ');
+      const promptEnd = Math.max(hashIdx, dollarIdx);
+      return promptEnd >= 0 ? text.slice(promptEnd + 2) : text;
+    };
+
+    const showGhost = () => {
+      const typed = getCurrentLine();
       if (!typed) return;
-      const history = historyRef.current;
-      // Find the most recent history entry that starts with the typed text
-      const match = [...history].reverse().find(
+      const match = [...historyRef.current].reverse().find(
         (h) => h.startsWith(typed) && h.length > typed.length
       );
       if (!match) return;
       const ghost = match.slice(typed.length);
-      // Save cursor → write dimmed ghost → restore cursor
       term.write(`\x1b7\x1b[2m${ghost}\x1b[0m\x1b8`);
     };
+
+    // Expose to SSH output listener so ghost is cleared on every server response
+    clearGhostRef.current = clearGhost;
+    showGhostRef.current = showGhost;
 
     term.onData((data) => {
       const code = data.charCodeAt(0);
 
-      // Enter (CR) - save command to history, clear ghost, reset buffer
+      // Enter - save current line to history, clear ghost
       if (data === '\r') {
         clearGhost();
-        const cmd = lineBufferRef.current.trim();
-        if (cmd && (historyRef.current.length === 0 || historyRef.current[historyRef.current.length - 1] !== cmd)) {
-          historyRef.current.push(cmd);
-          // Keep at most 500 entries
-          if (historyRef.current.length > 500) historyRef.current.shift();
+        const cmd = getCurrentLine().trim();
+        if (cmd) {
+          const hist = historyRef.current;
+          if (hist.length === 0 || hist[hist.length - 1] !== cmd) {
+            hist.push(cmd);
+            if (hist.length > 500) hist.shift();
+          }
         }
-        lineBufferRef.current = '';
         onDataRef.current?.(data);
         return;
       }
 
-      // Arrow Right or End - accept ghost suggestion
+      // Arrow Right or End key - accept ghost suggestion
       if (data === '\x1b[C' || data === '\x1b[F') {
-        const typed = lineBufferRef.current;
-        const history = historyRef.current;
-        const match = [...history].reverse().find(
+        const typed = getCurrentLine();
+        const match = [...historyRef.current].reverse().find(
           (h) => h.startsWith(typed) && h.length > typed.length
         );
         if (match) {
           const completion = match.slice(typed.length);
           clearGhost();
-          lineBufferRef.current = match;
-          // Write completion text to terminal and send to backend
           term.write(completion);
           onDataRef.current?.(completion);
           return;
         }
-        // No suggestion - pass through normally
         onDataRef.current?.(data);
         return;
       }
 
-      // Backspace - update buffer and refresh ghost
-      if (data === '\x7f' || data === '\b') {
-        if (lineBufferRef.current.length > 0) {
-          lineBufferRef.current = lineBufferRef.current.slice(0, -1);
-        }
-        clearGhost();
-        onDataRef.current?.(data);
-        // Small delay to let the terminal render backspace before redrawing ghost
-        setTimeout(() => showGhost(lineBufferRef.current), 10);
-        return;
-      }
-
-      // Ctrl+C or Ctrl+U - reset buffer
+      // Ctrl+C or Ctrl+U - clear ghost
       if (data === '\x03' || data === '\x15') {
         clearGhost();
-        lineBufferRef.current = '';
         onDataRef.current?.(data);
         return;
       }
 
-      // Any other escape sequence (arrow up/down, ctrl+keys) - clear ghost, reset buffer
+      // Any escape sequence or control char - clear ghost, pass through
       if (code === 0x1b || code < 0x20) {
         clearGhost();
-        lineBufferRef.current = '';
         onDataRef.current?.(data);
         return;
       }
 
-      // Printable character - append to buffer and update ghost
-      lineBufferRef.current += data;
+      // Printable character - send first, then refresh ghost after render
       clearGhost();
       onDataRef.current?.(data);
-      setTimeout(() => showGhost(lineBufferRef.current), 10);
+      setTimeout(showGhost, 20);
     });
 
     term.onResize(({ cols, rows }) => {
@@ -217,11 +225,15 @@ export const TerminalComponent: React.FC<TerminalComponentProps> = ({
 
     const unlisten = listen<number[]>(eventName, (event) => {
       if (xtermRef.current && event.payload) {
-        // Convert number array to Uint8Array
         const data = new Uint8Array(event.payload);
         const text = new TextDecoder().decode(data);
         console.log('Received SSH output:', text.substring(0, 100));
-        xtermRef.current.write(data);
+        // Clear ghost before writing server output (Tab completion etc.),
+        // then redraw ghost after xterm has rendered the new content.
+        clearGhostRef.current();
+        xtermRef.current.write(data, () => {
+          showGhostRef.current();
+        });
       }
     });
 

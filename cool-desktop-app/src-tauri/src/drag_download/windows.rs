@@ -1,50 +1,42 @@
-use std::cell::RefCell;
-use std::sync::Mutex;
-
-use windows::core::{HSTRING, GUID, HRESULT, Error, Interface, RefCount, implement, imp};
-use windows::Win32::Foundation::{HWND, BOOL, E_FAIL, E_NOTIMPL, S_OK, DATA_S_SAMEFORMATETC, DV_E_TYMED, DV_E_FORMATETC};
+use windows::core::{HSTRING, HRESULT, Error, implement};
+use windows::Win32::Foundation::{BOOL, S_OK, E_NOTIMPL, DATA_S_SAMEFORMATETC, DV_E_TYMED, DV_E_FORMATETC};
 use windows::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
-    CreateStreamOnHGlobal, IStream, STGMEDIUM, TYMED_HGLOBAL, TYMED_ISTREAM,
-    FORMATETC, DVASPECT_CONTENT, DATADIR_GET,
-    STGMEDIUM_0, CLIPFORMAT,
+    CreateStreamOnHGlobal, IStream, IAdviseSink, IEnumFORMATETC, IEnumSTATDATA,
+    TYMED_HGLOBAL, TYMED_ISTREAM, STGMEDIUM, STGMEDIUM_0,
+    FORMATETC, DVASPECT_CONTENT,
 };
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{
-    DoDragDrop, IDropSource, IDataObject, IDropSource_Impl,
-    DROPEFFECT_COPY, DROPEFFECT_NONE,
+    DoDragDrop, IDropSource, IDropSource_Impl,
+    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, RegisterClipboardFormatW,
+    DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
 };
-use windows::Win32::UI::Shell::{
-    FILEGROUPDESCRIPTORW, FILEDESCRIPTORW, FD_PROGRESSUI,
-};
-use windows::Win32::System::SystemServices::GMEM_MOVEABLE;
+use windows::Win32::System::Com::{IDataObject, IDataObject_Impl};
+use windows::Win32::UI::Shell::{FILEGROUPDESCRIPTORW, FD_PROGRESSUI};
+use windows::Win32::UI::Input::KeyboardAndMouse::{MK_LBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS};
 
 use super::{DragContext, DragResult};
 
-// ── Clipboard format IDs (registered at runtime) ────────────────────────────
+// Clipboard format IDs (registered at runtime).
+// CLIPFORMAT in windows 0.58 with Win32_System_Ole is u16.
+type CF = u16;
 
-fn file_group_descriptor_format() -> CLIPFORMAT {
-    static FORMAT: std::sync::OnceLock<CLIPFORMAT> = std::sync::OnceLock::new();
-    *FORMAT.get_or_init(|| {
-        unsafe {
-            CLIPFORMAT(windows::Win32::System::Ole::RegisterClipboardFormatW(
-                windows::core::w!("FileGroupDescriptorW"),
-            ) as u16)
-        }
+fn file_group_descriptor_format() -> CF {
+    static FORMAT: std::sync::OnceLock<CF> = std::sync::OnceLock::new();
+    *FORMAT.get_or_init(|| unsafe {
+        RegisterClipboardFormatW(windows::core::w!("FileGroupDescriptorW")) as u16
     })
 }
 
-fn file_contents_format() -> CLIPFORMAT {
-    static FORMAT: std::sync::OnceLock<CLIPFORMAT> = std::sync::OnceLock::new();
-    *FORMAT.get_or_init(|| {
-        unsafe {
-            CLIPFORMAT(windows::Win32::System::Ole::RegisterClipboardFormatW(
-                windows::core::w!("FileContents"),
-            ) as u16)
-        }
+fn file_contents_format() -> CF {
+    static FORMAT: std::sync::OnceLock<CF> = std::sync::OnceLock::new();
+    *FORMAT.get_or_init(|| unsafe {
+        RegisterClipboardFormatW(windows::core::w!("FileContents")) as u16
     })
 }
 
-// ── IDataObject implementation ──────────────────────────────────────────────
+// ── IDataObject ────────────────────────────────────────────────────────────
 
 #[implement(IDataObject)]
 struct DragDataObject {
@@ -54,9 +46,8 @@ struct DragDataObject {
 }
 
 impl DragDataObject {
-    /// Build a FILEGROUPDESCRIPTORW from file metadata.
     fn build_file_descriptor(&self) -> Result<STGMEDIUM, Error> {
-        let file_name_wide: Vec<u16> = self.file_name
+        let wide: Vec<u16> = self.file_name
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
@@ -66,77 +57,67 @@ impl DragDataObject {
             fgd: [unsafe { std::mem::zeroed() }; 1],
         };
         fgd.fgd[0].dwFlags = FD_PROGRESSUI;
-        fgd.fgd[0].nFileSizeLow = (self.file_size & 0xFFFFFFFF) as u32;
+        fgd.fgd[0].nFileSizeLow  = (self.file_size & 0xFFFFFFFF) as u32;
         fgd.fgd[0].nFileSizeHigh = (self.file_size >> 32) as u32;
-        let name_len = std::cmp::min(file_name_wide.len(), 260);
-        fgd.fgd[0].cFileName[..name_len].copy_from_slice(&file_name_wide[..name_len]);
+        let n = std::cmp::min(wide.len(), 260);
+        fgd.fgd[0].cFileName[..n].copy_from_slice(&wide[..n]);
 
         let size = std::mem::size_of::<FILEGROUPDESCRIPTORW>();
         unsafe {
-            let hglobal = windows::Win32::System::Com::GlobalAlloc(GMEM_MOVEABLE, size)?;
-            let ptr = windows::Win32::System::Com::GlobalLock(hglobal);
-            std::ptr::write(ptr as *mut FILEGROUPDESCRIPTORW, fgd);
-            windows::Win32::System::Com::GlobalUnlock(hglobal);
-
+            let hg = GlobalAlloc(GMEM_MOVEABLE, size)?;
+            let p = GlobalLock(hg);
+            std::ptr::write(p as *mut FILEGROUPDESCRIPTORW, fgd);
+            let _ = GlobalUnlock(hg);
             Ok(STGMEDIUM {
-                tymed: TYMED_HGLOBAL,
-                u: STGMEDIUM_0 { hGlobal: hglobal },
-                pUnkForRelease: None,
+                tymed: TYMED_HGLOBAL.0,
+                u: STGMEDIUM_0 { hGlobal: hg },
+                pUnkForRelease: std::mem::ManuallyDrop::new(None),
             })
         }
     }
 
-    /// Build an IStream from the in-memory file data.
     fn build_file_contents_stream(&self) -> Result<STGMEDIUM, Error> {
         let len = self.file_data.len();
         unsafe {
-            let hglobal = windows::Win32::System::Com::GlobalAlloc(GMEM_MOVEABLE, len)?;
-            let ptr = windows::Win32::System::Com::GlobalLock(hglobal);
-            std::ptr::copy_nonoverlapping(self.file_data.as_ptr(), ptr as *mut u8, len);
-            windows::Win32::System::Com::GlobalUnlock(hglobal);
-
-            let stream: IStream = CreateStreamOnHGlobal(Some(hglobal), true)?;
-
+            let hg = GlobalAlloc(GMEM_MOVEABLE, len)?;
+            let p = GlobalLock(hg);
+            std::ptr::copy_nonoverlapping(self.file_data.as_ptr(), p as *mut u8, len);
+            let _ = GlobalUnlock(hg);
+            let stream: IStream = CreateStreamOnHGlobal(Some(hg), true)?;
             Ok(STGMEDIUM {
-                tymed: TYMED_ISTREAM,
-                u: STGMEDIUM_0 { pstm: std::mem::transmute(stream) },
-                pUnkForRelease: None,
+                tymed: TYMED_ISTREAM.0,
+                u: STGMEDIUM_0 { pstm: std::mem::ManuallyDrop::new(Some(stream)) },
+                pUnkForRelease: std::mem::ManuallyDrop::new(None),
             })
         }
     }
 }
 
-impl IDragDataObject_Impl {
-    fn GetData(&self, formatetc: &FORMATETC) -> Result<STGMEDIUM, Error> {
-        let cf = formatetc.cfFormat;
-
+impl IDataObject_Impl for DragDataObject_Impl {
+    fn GetData(&self, pformatetc: *const FORMATETC) -> Result<STGMEDIUM, Error> {
+        let fmt = unsafe { &*pformatetc };
+        let cf = fmt.cfFormat;
         if cf == file_group_descriptor_format() {
-            if formatetc.tymed.0 & TYMED_HGLOBAL.0 == 0 {
-                return Err(DV_E_TYMED.into());
-            }
-            if formatetc.dwAspect != DVASPECT_CONTENT.0 as u32 {
-                return Err(DV_E_FORMATETC.into());
-            }
+            if fmt.tymed & TYMED_HGLOBAL.0 == 0 { return Err(DV_E_TYMED.into()); }
+            if fmt.dwAspect != DVASPECT_CONTENT.0 as u32 { return Err(DV_E_FORMATETC.into()); }
             self.build_file_descriptor()
         } else if cf == file_contents_format() {
-            if formatetc.tymed.0 & TYMED_ISTREAM.0 == 0 {
-                return Err(DV_E_TYMED.into());
-            }
-            if formatetc.dwAspect != DVASPECT_CONTENT.0 as u32 {
-                return Err(DV_E_FORMATETC.into());
-            }
-            // Only return content for index 0 (first file)
-            if formatetc.lindex != -1 && formatetc.lindex != 0 {
-                return Err(DV_E_FORMATETC.into());
-            }
+            if fmt.tymed & TYMED_ISTREAM.0 == 0 { return Err(DV_E_TYMED.into()); }
+            if fmt.dwAspect != DVASPECT_CONTENT.0 as u32 { return Err(DV_E_FORMATETC.into()); }
+            if fmt.lindex != -1 && fmt.lindex != 0 { return Err(DV_E_FORMATETC.into()); }
             self.build_file_contents_stream()
         } else {
             Err(DV_E_FORMATETC.into())
         }
     }
 
-    fn QueryGetData(&self, formatetc: &FORMATETC) -> Result<(), Error> {
-        let cf = formatetc.cfFormat;
+    fn GetDataHere(&self, _pformatetc: *const FORMATETC, _pmedium: *mut STGMEDIUM) -> Result<(), Error> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn QueryGetData(&self, pformatetc: *const FORMATETC) -> Result<(), Error> {
+        let fmt = unsafe { &*pformatetc };
+        let cf = fmt.cfFormat;
         if cf == file_group_descriptor_format() || cf == file_contents_format() {
             Ok(())
         } else {
@@ -144,57 +125,49 @@ impl IDragDataObject_Impl {
         }
     }
 
-    fn GetDataHere(&self, _formatetc: &FORMATETC, _medium: &STGMEDIUM) -> Result<(), Error> {
-        Err(E_NOTIMPL.into())
-    }
-
-    fn GetCanonicalFormatEtc(&self, _formatetc: &FORMATETC, _out: &FORMATETC) -> Result<(), Error> {
+    fn GetCanonicalFormatEtc(&self, _pformatetcin: *const FORMATETC, _pformatetcout: *mut FORMATETC) -> Result<(), Error> {
         Err(DATA_S_SAMEFORMATETC.into())
     }
 
-    fn SetData(&self, _formatetc: &FORMATETC, _medium: &STGMEDIUM, _release: BOOL) -> Result<(), Error> {
+    fn SetData(&self, _pformatetc: *const FORMATETC, _pmedium: *const STGMEDIUM, _frelease: BOOL) -> Result<(), Error> {
         Err(E_NOTIMPL.into())
     }
 
-    fn EnumFormatEtc(&self, _direction: u32, _enumerator: windows::core::OutRef<()>) -> Result<(), Error> {
+    fn EnumFormatEtc(&self, _dwdirection: u32) -> Result<IEnumFORMATETC, Error> {
         Err(E_NOTIMPL.into())
     }
 
-    fn DAdvise(&self, _formatetc: &FORMATETC, _advf: u32, _sink: Option<&windows::core::IUnknown>) -> Result<u32, Error> {
+    fn DAdvise(&self, _pformatetc: *const FORMATETC, _advf: u32, _padvsink: Option<&IAdviseSink>) -> Result<u32, Error> {
         Err(E_NOTIMPL.into())
     }
 
-    fn DUnadvise(&self, _connection: u32) -> Result<(), Error> {
+    fn DUnadvise(&self, _dwconnection: u32) -> Result<(), Error> {
         Err(E_NOTIMPL.into())
     }
 
-    fn EnumDAdvise(&self, _enumerator: windows::core::OutRef<()>) -> Result<(), Error> {
+    fn EnumDAdvise(&self) -> Result<IEnumSTATDATA, Error> {
         Err(E_NOTIMPL.into())
     }
 }
 
-// ── IDropSource implementation ─────────────────────────────────────────────
+// ── IDropSource ────────────────────────────────────────────────────────────
 
 #[implement(IDropSource)]
 struct DragDropSource;
 
-impl IDragDropSource_Impl {
-    fn QueryContinueDrag(&self, escape_pressed: BOOL, key_state: u32) -> Result<HRESULT, Error> {
-        use windows::Win32::System::Ole::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP};
-        use windows::Win32::UI::Input::KeyboardAndMouse::{MK_LBUTTON, MK_RBUTTON};
-
-        if escape_pressed.as_bool() {
-            return Ok(HRESULT(DRAGDROP_S_CANCEL as _));
+impl IDropSource_Impl for DragDropSource_Impl {
+    fn QueryContinueDrag(&self, fescapepressed: BOOL, grfkeystate: MODIFIERKEYS_FLAGS) -> HRESULT {
+        if fescapepressed.as_bool() {
+            return DRAGDROP_S_CANCEL;
         }
-        if (key_state & (MK_LBUTTON.0 | MK_RBUTTON.0)) == 0 {
-            return Ok(HRESULT(DRAGDROP_S_DROP as _));
+        if (grfkeystate.0 & (MK_LBUTTON.0 | MK_RBUTTON.0)) == 0 {
+            return DRAGDROP_S_DROP;
         }
-        Ok(S_OK)
+        S_OK
     }
 
-    fn GiveFeedback(&self, _effect: u32) -> Result<HRESULT, Error> {
-        use windows::Win32::System::Ole::DRAGDROP_S_USEDEFAULTCURSORS;
-        Ok(HRESULT(DRAGDROP_S_USEDEFAULTCURSORS as _))
+    fn GiveFeedback(&self, _dweffect: DROPEFFECT) -> HRESULT {
+        DRAGDROP_S_USEDEFAULTCURSORS
     }
 }
 
@@ -202,51 +175,29 @@ impl IDragDropSource_Impl {
 
 pub fn start_drag(ctx: DragContext, hwnd: isize) -> Result<DragResult, String> {
     unsafe {
-        // 1. Initialize COM on this thread
         CoInitializeEx(None, COINIT_APARTMENTTHREADED)
             .map_err(|e| format!("CoInitializeEx failed: {e}"))?;
-
         let result = start_drag_inner(ctx, hwnd);
-
-        // Clean up COM
         CoUninitialize();
-
         result
     }
 }
 
-unsafe fn start_drag_inner(ctx: DragContext, hwnd: isize) -> Result<DragResult, String> {
-    // 2. Create the data object
-    let data_obj: IDragDataObject = DragDataObject {
+unsafe fn start_drag_inner(ctx: DragContext, _hwnd: isize) -> Result<DragResult, String> {
+    let data_obj: IDataObject = DragDataObject {
         file_data: ctx.file_data,
         file_name: HSTRING::from(&ctx.file_name),
         file_size: ctx.file_size,
     }.into();
 
-    // 3. Create the drop source
-    let drop_source: IDragDropSource = DragDropSource {}.into();
+    let drop_source: IDropSource = DragDropSource.into();
 
-    // 4. Start drag-and-drop (blocks until user drops or cancels)
     let mut effect = DROPEFFECT_NONE;
-    let hr = unsafe {
-        DoDragDrop(
-            &data_obj,
-            &drop_source,
-            DROPEFFECT_COPY,
-            &mut effect,
-        )
-    };
+    let _ = DoDragDrop(&data_obj, &drop_source, DROPEFFECT_COPY, &mut effect);
 
-    match hr {
-        _ if effect == DROPEFFECT_COPY => Ok(DragResult::Delivered),
-        _ => {
-            use windows::Win32::System::Ole::DRAGDROP_S_CANCEL;
-            if hr == DRAGDROP_S_CANCEL {
-                Ok(DragResult::Cancelled)
-            } else {
-                // Even if HRESULT isn't clean, a non-zero effect means delivered
-                Ok(DragResult::Delivered)
-            }
-        }
+    if effect == DROPEFFECT_COPY {
+        Ok(DragResult::Delivered)
+    } else {
+        Ok(DragResult::Cancelled)
     }
 }
