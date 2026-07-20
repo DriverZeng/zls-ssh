@@ -28,24 +28,23 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
-/// Start a native file drag. Blocks until the user drops or cancels.
-/// Called from a `spawn_blocking` context.
-pub fn start_native_file_drag(
+/// Start a native file drag on macOS. Blocks until the user drops or cancels.
+/// Takes the NSWindow pointer as `usize` because `*mut c_void` is not `Send`
+/// (required by `spawn_blocking`).
+#[cfg(target_os = "macos")]
+pub fn start_native_file_drag_macos(
     ctx: DragContext,
-    #[cfg(target_os = "macos")] ns_window: *mut std::ffi::c_void,
-    #[cfg(target_os = "windows")] hwnd: isize,
+    ns_window: usize,
 ) -> Result<DragResult, String> {
-    #[cfg(target_os = "macos")]
-    {
-        macos::start_drag(ctx, ns_window)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        windows::start_drag(ctx, hwnd)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        let _ = (ctx,);
-        Err("Drag-and-drop download is not supported on this platform".into())
-    }
+    macos::start_drag(ctx, ns_window as *mut std::ffi::c_void)
+}
+
+/// Start a native file drag on Windows. Blocks until the user drops or cancels.
+/// Called from a `spawn_blocking` context.
+#[cfg(target_os = "windows")]
+pub fn start_native_file_drag_windows(
+    ctx: DragContext,
+    hwnd: isize,
+) -> Result<DragResult, String> {
+    windows::start_drag(ctx, hwnd)
 }

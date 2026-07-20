@@ -386,12 +386,27 @@ impl SshSession {
 
             let permissions = parts[0];
             let is_directory = permissions.starts_with('d');
+            let is_symlink = permissions.starts_with('l');
             let size = parts[4].parse::<u64>().unwrap_or(0);
-            let name = parts[8..].join(" ");
+            let raw_name = parts[8..].join(" ");
 
             // Skip . and ..
-            if name == "." || name == ".." {
+            if raw_name == "." || raw_name == ".." {
                 continue;
+            }
+
+            // Parse symlink: "name -> target" → extract just the name.
+            // The path stays as the link itself so `cat` (which follows
+            // symlinks) works correctly.
+            let name: String;
+            if is_symlink {
+                if let Some(pos) = raw_name.find(" -> ") {
+                    name = raw_name[..pos].to_string();
+                } else {
+                    name = raw_name;
+                }
+            } else {
+                name = raw_name;
             }
 
             let file_path = if actual_path == "/" {
@@ -400,14 +415,49 @@ impl SshSession {
                 format!("{}/{}", actual_path, name)
             };
 
+            // Resolve whether a symlink points to a directory by testing
+            // the full path. `ls -la` shows 'l' for all symlinks regardless
+            // of the target type, so we need an extra check.
+            // We defer this to a batch check below to avoid N round-trips.
+            // For now, mark the flag; the batch check at the end of the
+            // loop will correct it for directory targets.
+            let resolved_is_dir = if is_symlink { None } else { Some(is_directory) };
+
             files.push(RemoteFileItem {
                 name,
                 path: file_path,
-                is_directory,
+                is_directory: resolved_is_dir.unwrap_or(false),
                 size,
                 modified: None,
                 permissions: Some(permissions.to_string()),
             });
+        }
+
+        // Batch-resolve symlink targets: one `test -d` per symlink, joined
+        // into a single SSH exec call so we don't pay N round-trips.
+        {
+            let symlink_paths: Vec<&str> = files
+                .iter()
+                .filter(|f| f.permissions.as_ref().map_or(false, |p| p.starts_with('l')))
+                .map(|f| f.path.as_str())
+                .collect();
+
+            if !symlink_paths.is_empty() {
+                let check_cmd = symlink_paths
+                    .iter()
+                    .map(|p| format!("test -d {} && echo '{}:dir'", shell_quote(p), p))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+
+                if let Ok(output) = self.exec_command(&check_cmd).await {
+                    let result = String::from_utf8_lossy(&output);
+                    for file in &mut files {
+                        if result.contains(&format!("{}:dir", file.path)) {
+                            file.is_directory = true;
+                        }
+                    }
+                }
+            }
         }
 
         // Add parent dir if not root
@@ -463,7 +513,7 @@ impl SshSession {
         Ok(())
     }
 
-    async fn read_file_bytes(&self, path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    pub(crate) async fn read_file_bytes(&self, path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         // Use cat with proper path quoting to handle special characters.
         // Removed the separate "test -f" pre-check because:
         // 1. It required an extra SSH round-trip (slow).

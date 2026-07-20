@@ -190,6 +190,21 @@ impl SshManager {
         session.read_file_base64(path).await
     }
 
+    pub async fn read_file_bytes(
+        &self,
+        session_id: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let session_arc = {
+            let sessions = self.sessions.read().await;
+            sessions.get(session_id).cloned()
+                .ok_or_else(|| format!("Session {} not found", session_id))?
+        };
+
+        let session = session_arc.read().await;
+        session.read_file_bytes(path).await
+    }
+
     pub async fn list_archive_entries(
         &self,
         session_id: &str,

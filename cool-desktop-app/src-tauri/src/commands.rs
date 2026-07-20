@@ -244,3 +244,65 @@ pub async fn get_remote_metrics_cmd(
         .await
         .map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub async fn start_file_drag(
+    session_id: String,
+    file_path: String,
+    file_name: String,
+    file_size: u64,
+    state: State<'_, Arc<Mutex<AppState>>>,
+    window: tauri::Window,
+) -> Result<String, String> {
+    let ssh_manager = {
+        let app_state = state.lock().await;
+        Arc::clone(&app_state.ssh_manager)
+    };
+
+    // Pre-download the file data before starting the native drag.
+    // This avoids async bridging inside COM callbacks / ObjC delegate methods.
+    let file_data = ssh_manager
+        .read_file_bytes(&session_id, &file_path)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let ctx = crate::drag_download::DragContext {
+        remote_path: file_path,
+        file_name,
+        file_size,
+        file_data,
+    };
+
+    // Run the native drag on a blocking thread — DoDragDrop / NSDraggingSession
+    // are modal and block until the user drops or cancels.
+    // We use usize for raw pointer values because *mut c_void is not Send.
+    #[cfg(target_os = "macos")]
+    let result = {
+        let ns_window_ptr = window.ns_window().map_err(|e| e.to_string())? as usize;
+        tokio::task::spawn_blocking(move || {
+            crate::drag_download::start_native_file_drag_macos(ctx, ns_window_ptr)
+        })
+    };
+
+    #[cfg(target_os = "windows")]
+    let result = {
+        let hwnd_val = window.hwnd().map_err(|e| e.to_string())? as isize;
+        tokio::task::spawn_blocking(move || {
+            crate::drag_download::start_native_file_drag_windows(ctx, hwnd_val)
+        })
+    };
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let result: Result<Result<crate::drag_download::DragResult, String>, _> =
+        Err(tokio::task::JoinError::from_panic("unsupported platform", ""));
+
+    let result = result
+        .await
+        .map_err(|e| format!("spawn_blocking failed: {}", e))?
+        .map_err(|e| e.to_string())?;
+
+    match result {
+        crate::drag_download::DragResult::Delivered => Ok("delivered".into()),
+        crate::drag_download::DragResult::Cancelled => Ok("cancelled".into()),
+    }
+}

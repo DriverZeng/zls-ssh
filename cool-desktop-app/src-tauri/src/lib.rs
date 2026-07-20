@@ -1,4 +1,5 @@
 mod commands;
+mod drag_download;
 mod ssh;
 mod sftp;
 mod system;
@@ -34,6 +35,7 @@ pub fn run() {
             get_top_processes_cmd,
             batch_exec,
             get_remote_metrics_cmd,
+            start_file_drag,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
